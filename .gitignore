@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+
+# PyCharm
+.idea/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Local files
+*.log
+
+# Python package metadata
+*.egg-info/
