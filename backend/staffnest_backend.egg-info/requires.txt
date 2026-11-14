@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+pydantic-settings
+
+[dev]
+httpx2
+pytest
+ruff

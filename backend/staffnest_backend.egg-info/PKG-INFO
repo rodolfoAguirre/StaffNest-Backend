@@ -1,0 +1,12 @@
+Metadata-Version: 2.4
+Name: staffnest-backend
+Version: 0.1.0
+Summary: Backend API for StaffNest
+Requires-Python: <3.14,>=3.13
+Requires-Dist: fastapi
+Requires-Dist: uvicorn[standard]
+Requires-Dist: pydantic-settings
+Provides-Extra: dev
+Requires-Dist: httpx2; extra == "dev"
+Requires-Dist: pytest; extra == "dev"
+Requires-Dist: ruff; extra == "dev"
