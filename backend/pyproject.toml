@@ -7,6 +7,9 @@ dependencies = [
     "fastapi",
     "uvicorn[standard]",
     "pydantic-settings",
+    "sqlalchemy>=2.0,<3",
+    "psycopg[binary]>=3,<4",
+    "alembic>=1,<2",
 ]
 
 [project.optional-dependencies]
