@@ -25,3 +25,6 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 88
 target-version = "py313"
+
+[tool.setuptools.packages.find]
+include = ["app", "app.*"]
