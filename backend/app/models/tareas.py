@@ -1,6 +1,6 @@
 """CONTIENE TODAS LAS TABLAS RELACIONADAS CON TASK (5 TABLAS)"""
 
-from datetime import date, datetime, time
+from datetime import date
 from enum import StrEnum
 
 from sqlalchemy import (
