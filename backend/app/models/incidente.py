@@ -28,6 +28,9 @@ class Incidente(Base):
     __tablename__ = "incidente"
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    usuario_reportado_id: Mapped[int | None] = mapped_column(
+        ForeignKey("usuario.id")
+    )
     estancia_id: Mapped[int] = mapped_column(ForeignKey("estancia.id"))
     reportado_por_id: Mapped[int] = mapped_column(ForeignKey("usuario.id"))
     tipo_incidente_id: Mapped[int] = mapped_column(ForeignKey("tipo_incidente.id"))

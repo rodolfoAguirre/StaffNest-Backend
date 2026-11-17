@@ -15,7 +15,6 @@ class EstatusSolicitud(StrEnum):
     pendiente = "pendiente"
     aprobada = "aprobada"
     rechazada = "rechazada"
-    cancelada = "cancelada"
 
 
 class TipoSolicitud(Base):

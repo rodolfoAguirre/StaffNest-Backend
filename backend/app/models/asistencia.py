@@ -44,6 +44,9 @@ class Asistencia(Base):
     id: Mapped[int] = mapped_column(Identity(), primary_key=True)
     usuario_id: Mapped[int] = mapped_column(ForeignKey("usuario.id"))
     estancia_id: Mapped[int] = mapped_column(ForeignKey("estancia.id"))
+    turno_template_id: Mapped[int | None] = mapped_column(
+        ForeignKey("turno_template.id")
+    )
     nombre_turno: Mapped[str] = mapped_column(String(150))
 
     # SIEMPRE SE GUARDA EN UTC

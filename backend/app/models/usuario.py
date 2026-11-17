@@ -18,6 +18,7 @@ class EstatusUsuario(StrEnum):
     baja = "baja"
     transferido = "transferido"
     en_vacaciones = "en_vacaciones"
+    en_permiso = "en_permiso"
 
 
 class Usuario(Base):
@@ -33,7 +34,7 @@ class Usuario(Base):
     estatus: Mapped[EstatusUsuario] = mapped_column(
         Enum(EstatusUsuario, name="estatus_usuario")
     )
-    estancia_id: Mapped[int] = mapped_column(ForeignKey("estancia.id"))
+    estancia_id: Mapped[int | None] = mapped_column(ForeignKey("estancia.id"))
     sala_id: Mapped[int | None] = mapped_column(ForeignKey("sala.id"))
     turno_template_id: Mapped[int | None] = mapped_column(
         ForeignKey("turno_template.id")

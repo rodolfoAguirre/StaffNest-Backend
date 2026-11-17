@@ -27,10 +27,8 @@ class TaskTemplate(Base):
     __tablename__ = "task_template"
 
     id: Mapped[int] = mapped_column(Identity(), primary_key=True)
-    nombre: Mapped[str] = mapped_column(String(150))
+    nombre: Mapped[str] = mapped_column(String(150), unique=True)
     descripcion: Mapped[str | None] = mapped_column(Text)
-    hora_inicio: Mapped[time]
-    hora_fin: Mapped[time]
     estancia_id: Mapped[int] = mapped_column(ForeignKey("estancia.id"))
 
 
@@ -48,6 +46,12 @@ class TaskSetTemplate(Base):
 
 class TaskSetTemplateTaskTemplate(Base):
     __tablename__ = "task_set_template_task_template"
+    __table_args__ = (
+        CheckConstraint(
+            "orden >= 1",
+            name="task_set_template_orden_positivo",
+        ),
+    )
 
     task_set_template_id: Mapped[int] = mapped_column(
         ForeignKey("task_set_template.id"), primary_key=True
@@ -55,6 +59,7 @@ class TaskSetTemplateTaskTemplate(Base):
     task_template_id: Mapped[int] = mapped_column(
         ForeignKey("task_template.id"), primary_key=True
     )
+    orden: Mapped[int]
 
 
 class DailyTaskSet(Base):
@@ -82,8 +87,8 @@ class Task(Base):
             name="task_un_solo_padre",
         ),
         CheckConstraint(
-            "fin_programado > inicio_programado",
-            name="task_orden_programado",
+            "orden >= 1",
+            name="task_orden_positivo",
         ),
     )
 
@@ -98,6 +103,5 @@ class Task(Base):
     sala_id: Mapped[int | None] = mapped_column(ForeignKey("sala.id"))
     nombre: Mapped[str] = mapped_column(String(150))
     descripcion: Mapped[str | None] = mapped_column(Text)
-    inicio_programado: Mapped[datetime]
-    fin_programado: Mapped[datetime]
+    orden: Mapped[int]
     completado: Mapped[bool] = mapped_column(server_default=false())
