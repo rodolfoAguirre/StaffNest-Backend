@@ -1,0 +1,25 @@
+name: Probar runner de StaffNest
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-vm:
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 5
+
+    steps:
+      - name: Descargar el repo
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Verificar VM y Docker
+        run: |
+          hostname
+          git rev-parse HEAD
+          docker compose version
+          docker info --format '{{.ServerVersion}}'

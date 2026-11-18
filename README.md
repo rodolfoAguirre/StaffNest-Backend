@@ -1,6 +1,6 @@
 # StaffNest-Backend
 
-StaffNest-Backend es la base de la API de StaffNest. Usa Python 3.13, FastAPI y Uvicorn. La versión `0.1.0` incluye una comprobación de salud HTTP, documentación interactiva y un flujo de integración continua para revisar el código y ejecutar pruebas.
+StaffNest-Backend es la base de la API de StaffNest. La versión `0.1.0` incluye una comprobación de salud HTTP, documentación interactiva y un flujo de integración continua. Docker Compose define la API y PostgreSQL 17. SQLAlchemy define el modelo de datos y Alembic administra las migraciones del esquema.
 
 ## Índice
 
@@ -33,9 +33,9 @@ StaffNest-Backend es la base de la API de StaffNest. Usa Python 3.13, FastAPI y 
 | API local | Implementada | `GET /health`, documentación automática y servidor de desarrollo. |
 | Pruebas y calidad | Implementadas | Una prueba de integración HTTP con `TestClient` y configuración de Ruff para linting y formato. |
 | GitHub Actions | Configurada | Workflow de CI con un job para el backend. |
-| Configuración de aplicación | Parcial | `pydantic-settings` está declarado. `.env.example` y `app/core/config.py` están vacíos. |
-| Docker y Compose | Pendientes | `backend/Dockerfile` y `compose.yaml` están vacíos. |
-| PostgreSQL | Pendiente | `app/db/session.py` está vacío. Faltan la conexión y los modelos. |
+| Configuración de base de datos | Implementada | `Settings` lee cinco variables de entorno. Compose proporciona cuatro valores y toma la contraseña de `.env` o del entorno del proceso. |
+| Docker y Compose | Configurados | Imagen de la API, servicio PostgreSQL 17, red de proyecto y volumen persistente. |
+| PostgreSQL y Alembic | Esquema implementado | Motor y sesiones de SQLAlchemy, 17 modelos y una migración inicial que se aplica manualmente. Las rutas HTTP actuales funcionan sin consultar la base de datos. |
 | Prometheus, Grafana y Cloudflare Tunnel | Pendientes | Los archivos de infraestructura correspondientes están vacíos. |
 | MinIO | Opcional y pendiente | Previsto como almacenamiento de objetos, sujeto a que el proyecto lo necesite. |
 
@@ -46,29 +46,34 @@ StaffNest-Backend es la base de la API de StaffNest. Usa Python 3.13, FastAPI y 
 | Python | Runtime del backend. El proyecto admite `>=3.13,<3.14`. |
 | FastAPI | Registra rutas HTTP y genera el esquema OpenAPI y sus interfaces de documentación. |
 | Uvicorn | Servidor ASGI que ejecuta FastAPI, con recarga automática durante el desarrollo. |
-| Pydantic | Validación de datos y esquemas en FastAPI. `pydantic-settings` se declara para gestionar configuración cuando existan ajustes de la aplicación. |
+| Pydantic | Validación de datos en FastAPI. `pydantic-settings` lee y valida las variables de conexión a PostgreSQL. |
 | Pytest y `httpx2` | Pytest descubre y ejecuta pruebas. `httpx2` es el cliente HTTP declarado para el entorno de pruebas con `TestClient`. |
 | Ruff | Ejecuta análisis estático y formatea código Python. |
 | GitHub Actions | Ejecuta las verificaciones de integración continua en GitHub. |
-| Docker y Docker Compose | Planeados para empaquetar el backend y coordinar los servicios. |
-| PostgreSQL | Base de datos relacional planeada. |
+| Docker y Docker Compose | Construyen la imagen de la API con `python:3.13-slim` y coordinan los servicios `api` y `db`. |
+| PostgreSQL 17 | Base de datos relacional. Compose usa la imagen `postgres:17`. |
+| SQLAlchemy `>=2.0,<3` | Define los modelos ORM y administra el motor y las sesiones. |
+| Psycopg `>=3,<4` | Controlador de PostgreSQL para Python, instalado como `psycopg[binary]`. |
+| Alembic `>=1,<2` | Versiona y aplica cambios al esquema de PostgreSQL. |
 | Prometheus y Grafana | Planeados para recolectar métricas y visualizarlas en dashboards, respectivamente. |
 | Cloudflare Tunnel | Planeado para dar acceso externo a la API mediante un túnel. |
 | MinIO | Almacenamiento de objetos opcional. |
 
-La versión del paquete y de la API es `0.1.0`. [`backend/pyproject.toml`](backend/pyproject.toml) declara las dependencias de Python sin fijar sus versiones. Las imágenes y versiones de los servicios de infraestructura siguen por definir.
+La versión del paquete y de la API es `0.1.0`. [`backend/pyproject.toml`](backend/pyproject.toml) declara rangos para SQLAlchemy, Psycopg y Alembic. Las demás dependencias de Python se declaran sin restricciones de versión.
 
 ## Arquitectura
 
-Actualmente, el cliente se conecta a Uvicorn en `127.0.0.1:8000` y FastAPI procesa las solicitudes. En la arquitectura planeada, Compose coordinará los contenedores. Los servicios podrán comunicarse por sus nombres dentro de la red de Compose. Los puertos previstos son `8000` para la API, `3000` para Grafana y `9090` para Prometheus. La publicación de esos puertos en el host sigue por definir.
+En desarrollo, puedes ejecutar Uvicorn directamente o levantar la API con Compose. Ambas opciones sirven la API en `127.0.0.1:8000`. En Compose, PostgreSQL es accesible como `db:5432` desde la red interna del proyecto. Alembic usa esa red para aplicar migraciones. Las rutas HTTP actuales responden sin usar PostgreSQL.
 
 ```mermaid
 flowchart LR
-    subgraph Local[Implementación local]
-        Cliente[Cliente local] --> API[FastAPI con Uvicorn · 8000]
+    Cliente[Cliente local] --> Backend
+    subgraph Compose[Servicios actuales en Docker Compose]
+        Backend[FastAPI con Uvicorn · 8000]
+        Migracion[Alembic · ejecución manual] --> DB[PostgreSQL 17 · db:5432]
+        DB --- Volumen[(postgres_data)]
     end
-    subgraph Compose[Servicios planeados en Docker Compose]
-        Backend[Contenedor de la API · 8000] -.-> DB[PostgreSQL]
+    subgraph Planeados[Servicios planeados]
         Prometheus[Prometheus · 9090] -.->|Recolecta métricas| Backend
         Grafana[Grafana · 3000] -.->|Consulta métricas| Prometheus
         Tunnel[Cloudflare Tunnel] -.->|Reenvía solicitudes| Backend
@@ -92,8 +97,16 @@ StaffNest-Backend/
 ├── compose.yaml
 ├── backend/
 │   ├── Dockerfile
+│   ├── .dockerignore
+│   ├── alembic.ini
 │   ├── pyproject.toml
 │   ├── run.py
+│   ├── migrations/
+│   │   ├── README
+│   │   ├── env.py
+│   │   ├── script.py.mako
+│   │   └── versions/
+│   │       └── c218074e6f7c_create_initial_schema.py
 │   ├── app/
 │   │   ├── __init__.py
 │   │   ├── main.py
@@ -108,9 +121,21 @@ StaffNest-Backend/
 │   │   │   └── config.py
 │   │   ├── db/
 │   │   │   ├── __init__.py
+│   │   │   ├── base.py
 │   │   │   └── session.py
 │   │   ├── models/
-│   │   │   └── __init__.py
+│   │   │   ├── __init__.py
+│   │   │   ├── asistencia.py
+│   │   │   ├── auditoria.py
+│   │   │   ├── bitacora.py
+│   │   │   ├── estancia.py
+│   │   │   ├── incidente.py
+│   │   │   ├── sala.py
+│   │   │   ├── solicitud.py
+│   │   │   ├── tareas.py
+│   │   │   ├── tipo_personal.py
+│   │   │   ├── turno_template.py
+│   │   │   └── usuario.py
 │   │   ├── schemas/
 │   │   │   └── __init__.py
 │   │   └── services/
@@ -131,9 +156,10 @@ StaffNest-Backend/
 | Carpeta | Propósito y contenido actual |
 | --- | --- |
 | `backend/app/api/` | Agrupa los routers HTTP. Contiene el router principal y la ruta de salud. |
-| `backend/app/core/` | Reservada para configuración general. `config.py` está vacío. |
-| `backend/app/db/` | Reservada para conexión y sesiones de base de datos. `session.py` está vacío. |
-| `backend/app/models/` | Reservada para modelos de persistencia. Solo contiene `__init__.py`. |
+| `backend/app/core/` | `config.py` lee las variables de PostgreSQL y construye la URL de conexión. |
+| `backend/app/db/` | Contiene la base declarativa, el motor de SQLAlchemy y la fábrica `SessionLocal`. |
+| `backend/app/models/` | Contiene los modelos ORM del esquema inicial. |
+| `backend/migrations/` | Contiene el entorno de Alembic y las revisiones versionadas del esquema. |
 | `backend/app/schemas/` | Reservada para esquemas de entrada y salida. Solo contiene `__init__.py`. |
 | `backend/app/services/` | Reservada para lógica de aplicación. Solo contiene `__init__.py`. |
 | `backend/tests/` | Contiene la prueba HTTP de `GET /health`. |
@@ -145,7 +171,7 @@ StaffNest-Backend/
 - **Python 3.13** con `pip` y el módulo `venv` para ejecutar el backend.
 - **Git** para clonar el repositorio y colaborar.
 - **PyCharm** como IDE recomendado. Puedes usar cualquier editor.
-- **Docker Desktop con Docker Compose** para la futura ejecución en contenedores en Windows. La API local solo requiere Python y sus dependencias.
+- **Docker Desktop con Docker Compose** para levantar la API y PostgreSQL en contenedores desde Windows. Para probar `/health` y la documentación de la API con Uvicorn, basta con Python y sus dependencias.
 
 ## Instalación en Windows
 
@@ -173,7 +199,7 @@ StaffNest-Backend/
    python -m pip install -e ".[dev]"
    ```
 
-6. La API actual arranca sin variables de entorno. Desde `backend`, ejecuta el servidor y abre [Swagger UI](http://127.0.0.1:8000/docs).
+6. Desde `backend`, ejecuta el servidor y abre Swagger UI. Este modo funciona sin configurar la base de datos. Para levantar ambos servicios y aplicar el esquema, sigue la guía de [Docker y Docker Compose](#docker-y-docker-compose). [Swagger UI local](http://127.0.0.1:8000/docs)
 
    ```powershell
    python run.py
@@ -185,10 +211,10 @@ StaffNest-Backend/
 
 | Grupo | Paquetes | Instalación desde `backend` |
 | --- | --- | --- |
-| Principales | `fastapi`, `uvicorn[standard]`, `pydantic-settings` | `python -m pip install -e .` |
+| Principales | `fastapi`, `uvicorn[standard]`, `pydantic-settings`, `sqlalchemy`, `psycopg[binary]`, `alembic` | `python -m pip install -e .` |
 | Extra `dev` | `httpx2`, `pytest`, `ruff`, además de las dependencias principales | `python -m pip install -e ".[dev]"` |
 
-`-e` instala el proyecto en modo editable, de modo que los cambios al código fuente se reflejan sin reinstalar el paquete. `[dev]` selecciona las dependencias adicionales para pruebas y revisión de código. Si cambias las dependencias en `pyproject.toml`, vuelve a ejecutar la instalación.
+`-e` instala el proyecto en modo editable, de modo que los cambios al código fuente se reflejan sin reinstalar el paquete. `[dev]` selecciona las dependencias adicionales para pruebas y revisión de código. Setuptools descubre únicamente `app` y sus subpaquetes. Para ejecutar Alembic se necesitan también `alembic.ini` y `migrations/` del repositorio. Si cambias las dependencias en `pyproject.toml`, vuelve a ejecutar la instalación.
 
 ## Ejecución local
 
@@ -297,11 +323,55 @@ En GitHub, abre **Actions → StaffNest CI** y selecciona una ejecución para co
 
 ## Docker y Docker Compose
 
-La integración está pendiente. [`backend/Dockerfile`](backend/Dockerfile) y [`compose.yaml`](compose.yaml) están vacíos y `backend/.dockerignore` aún está por crear. La definición de imágenes, servicios, puertos publicados, volúmenes y redes queda pendiente. Para trabajar con la API en esta versión, sigue la [ejecución local](#ejecución-local).
+Desde la raíz del repositorio, con Docker Desktop iniciado, crea `.env` si todavía no existe y edítalo para asignar un valor local a `POSTGRES_PASSWORD`. Si tienes Uvicorn ejecutándose directamente en el puerto `8000`, detenlo con `Ctrl+C` antes de levantar Compose.
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+notepad .env
+```
+
+Guarda el archivo y ejecuta estos comandos desde la raíz.
+
+```powershell
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+docker compose logs --tail 100 api db
+Invoke-RestMethod http://127.0.0.1:8000/health
+```
+
+[`backend/Dockerfile`](backend/Dockerfile) instala las dependencias principales y arranca Uvicorn en `0.0.0.0:8000` dentro del contenedor, sin recarga automática. [`backend/.dockerignore`](backend/.dockerignore) excluye del contexto archivos de desarrollo, cachés y configuraciones sensibles. Tras cambios en código o dependencias, vuelve a ejecutar `docker compose up -d --build` para reconstruir y actualizar la API.
+
+| Servicio | Acceso | Persistencia |
+| --- | --- | --- |
+| `api` (`staffnest-api`) | El host publica `127.0.0.1:8000`. | Código incluido en la imagen. |
+| `db` (`postgres:17`) | `db:5432` dentro de la red predeterminada de Compose. El host carece de un puerto publicado para PostgreSQL. | `postgres_data` montado en `/var/lib/postgresql/data`. |
+
+Desde la raíz, usa `docker compose stop` para detener los servicios o `docker compose down` para retirar los contenedores y la red del proyecto conservando el volumen de datos.
 
 ## PostgreSQL
 
-PostgreSQL está previsto como base de datos relacional de la aplicación. Están pendientes el servicio de base de datos, el controlador de Python, la configuración de conexión y los modelos de persistencia. `GET /health` comprueba únicamente que la API responde por HTTP.
+Compose configura la base de datos `staffnest` y el usuario `staffnest`. SQLAlchemy construye la URL `postgresql+psycopg` a partir de las variables de entorno. La revisión inicial [`c218074e6f7c`](backend/migrations/versions/c218074e6f7c_create_initial_schema.py) crea 17 tablas para estancias, salas, personal, usuarios, turnos, asistencia, solicitudes, incidentes, tareas, bitácora y auditoría.
+
+### Aplicar la migración inicial
+
+El arranque de Compose y el workflow de CI no aplican migraciones. La imagen de la API incluye Alembic como dependencia y copia `app/`, mientras que `alembic.ini` y `migrations/` siguen en el repositorio. Ejecuta la migración en un contenedor temporal del servicio `api` y monta `backend` en modo de solo lectura para que Alembic encuentre ambos archivos y use `db:5432`.
+
+Desde la raíz, después de levantar Compose, verifica que PostgreSQL acepte conexiones TCP. Si aún está arrancando, espera unos segundos y repite el comando antes de continuar.
+
+```powershell
+docker compose exec db pg_isready -h 127.0.0.1 -U staffnest -d staffnest
+```
+
+Cuando el comando indique `accepting connections`, aplica la revisión y consulta la versión del esquema.
+
+```powershell
+$backendPath = (Resolve-Path .\backend).Path
+docker compose run --rm --no-deps -v "${backendPath}:/code:ro" api python -B -m alembic upgrade head
+docker compose run --rm --no-deps -v "${backendPath}:/code:ro" api python -B -m alembic current
+```
+
+En el esquema actual, `current` debe mostrar `c218074e6f7c (head)`. `GET /health` comprueba únicamente que la API responde por HTTP. Usa `alembic current` para comprobar la versión aplicada en PostgreSQL.
 
 ## Prometheus y Grafana
 
@@ -313,7 +383,17 @@ Cloudflare Tunnel permitirá dirigir solicitudes externas a la API mediante un c
 
 ## Variables de entorno y seguridad
 
-[`.env.example`](.env.example) está vacío. En la versión actual el arranque local no requiere crear un `.env`. Cuando se incorporen variables de configuración, crea un archivo `.env` local en la raíz a partir de la plantilla, por ejemplo con `Copy-Item .env.example .env` en un clon nuevo. Incorpora en la plantilla únicamente nombres de variables y valores de ejemplo inocuos.
+[`.env.example`](.env.example) declara `POSTGRES_PASSWORD` sin valor. Para usar Compose, configura la contraseña en el `.env` de la raíz o en el entorno de la terminal. Compose inyecta las siguientes variables en los contenedores correspondientes.
+
+| Variable | Valor en Compose | Uso |
+| --- | --- | --- |
+| `POSTGRES_HOST` | `db` | Host interno que usa la API. |
+| `POSTGRES_PORT` | `5432` | Puerto interno que usa la API. |
+| `POSTGRES_DB` | `staffnest` | Nombre de la base de datos para `api` y `db`. |
+| `POSTGRES_USER` | `staffnest` | Usuario de PostgreSQL para `api` y `db`. |
+| `POSTGRES_PASSWORD` | Obligatoria y sin valor predeterminado | Contraseña para `api` y `db`. |
+
+`Settings` lee estas variables del entorno del proceso al cargar la conexión a la base de datos. El archivo `.env` de la raíz sirve a Compose para interpolar la contraseña. Uvicorn local puede servir `/health` y la documentación sin ese archivo.
 
 - Mantén `.env`, los archivos locales `.env.*` y `.venv` fuera de Git. [`.gitignore`](.gitignore) ya contempla estos archivos y conserva `.env.example` como plantilla versionable.
 - Guarda contraseñas, tokens y credenciales de Cloudflare en un gestor de secretos o en la configuración privada del entorno. Evita incluirlos en commits, logs o ejemplos del README.
@@ -362,13 +442,16 @@ Como convención de ejemplo, usa ramas `docs/`, `feat/` o `fix/` y mensajes de c
 | `.venv` no está activado o PowerShell bloquea `Activate.ps1` | Desde la raíz, comprueba el intérprete con `python -c "import sys; print(sys.executable)"`. También puedes ejecutar el intérprete directamente sin cambiar la política de PowerShell. Desde `backend`, usa `..\.venv\Scripts\python.exe run.py` o sustituye `python` por esa ruta en los demás comandos. |
 | `ModuleNotFoundError` o dependencias ausentes | Confirma el intérprete con `python -c "import sys; print(sys.executable)"`, cambia a `backend` y ejecuta `python -m pip install -e ".[dev]"`. Para Uvicorn, conserva el módulo `app.main:app`. |
 | Puerto `8000` ocupado | Identifica el proceso con `Get-NetTCPConnection -LocalPort 8000 -State Listen`. Cierra tu servidor anterior con `Ctrl+C` o, desde `backend`, usa `python -m uvicorn app.main:app --host 127.0.0.1 --port 8001 --reload` y abre `http://127.0.0.1:8001/docs`. |
+| Docker no se conecta al motor | Inicia Docker Desktop y espera a que arranque el motor de contenedores Linux. Confirma el acceso con `docker info`. |
+| Compose pide `POSTGRES_PASSWORD` | Completa el `.env` de la raíz y valida con `docker compose config --quiet`. |
+| Alembic no encuentra `alembic.ini` o no se conecta a PostgreSQL | Ejecuta el comando de migración desde la raíz, con el montaje de `backend` y `db` listo. Si falla la autenticación tras cambiar `.env`, revisa la contraseña del usuario en el volumen existente. Cambiar `.env` por sí solo no actualiza la contraseña de una base de datos ya inicializada. |
 | Ruff detecta problemas de formato | Revisa `python -m ruff format --diff .`. Aplica `python -m ruff format .` y repite `python -m ruff format --check .`. |
 | Pytest falla | Desde `backend`, ejecuta `python -m pytest -v tests/test_health.py` y revisa el traceback. Si el error ocurre al importar el cliente de pruebas, comprueba que el extra `dev` esté instalado en el intérprete seleccionado. |
 
 ## Próximos pasos
 
-1. Completar la imagen del backend y definir los servicios de Docker Compose.
-2. Incorporar PostgreSQL y documentar las variables de conexión cuando estén definidas.
+1. Integrar las sesiones de PostgreSQL en las rutas que necesiten persistencia y agregar pruebas de integración de base de datos.
+2. Definir cómo verificar y aplicar las migraciones en los entornos del proyecto.
 3. Instrumentar la API y configurar la recolección de métricas en Prometheus y su visualización en Grafana.
 4. Configurar Cloudflare Tunnel con el acceso externo de la API y los controles correspondientes.
 5. Evaluar MinIO cuando exista una necesidad concreta de almacenamiento de objetos.
