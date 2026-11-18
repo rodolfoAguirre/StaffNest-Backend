@@ -41,3 +41,58 @@ jobs:
 
       - name: Run tests
         run: python -m pytest -v
+
+  deploy-vm:
+    needs: backend-checks
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 20
+
+    concurrency:
+      group: staffnest-vm-deploy
+      cancel-in-progress: false
+
+    steps:
+      - name: Descargar el commit que pasó CI
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Comprobar que el commit sigue siendo el más reciente de main
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          main_sha=$(curl -fsS --max-time 20 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/git/ref/heads/main" |
+            python3 -c 'import json, sys; print(json.load(sys.stdin)["object"]["sha"])')
+
+          if [[ "$main_sha" == "$GITHUB_SHA" ]]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Hay un commit más reciente en main. Se omite este despliegue."
+          fi
+
+      - name: Construir, migrar y actualizar la API
+        if: steps.head.outputs.deploy == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose=(docker compose
+            --project-name staffnest-backend
+            --env-file "$HOME/StaffNest-Backend/.env"
+            --file "$GITHUB_WORKSPACE/compose.yaml")
+
+          "${compose[@]}" exec -T db pg_isready -U staffnest -d staffnest
+          "${compose[@]}" build api
+          "${compose[@]}" run --rm --no-deps -T \
+            -v "$GITHUB_WORKSPACE/backend:/code:ro" \
+            api python -m alembic upgrade head
+          "${compose[@]}" up -d --no-deps --no-build api
+
+          curl --fail --silent --show-error \
+            --retry 10 --retry-connrefused --retry-delay 2 --max-time 5 \
+            http://127.0.0.1:8000/health
