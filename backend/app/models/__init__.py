@@ -18,6 +18,7 @@ from app.models.tipo_personal import TipoPersonal
 from app.models.turno_template import TurnoTemplate
 from app.models.usuario import Usuario
 from app.models.usuario_permiso import UsuarioPermiso
+from app.models.sesion import Sesion
 
 __all__ = [
     "Asistencia",
@@ -40,4 +41,5 @@ __all__ = [
     "TurnoTemplate",
     "Usuario",
     "UsuarioPermiso",
+    "Sesion",
 ]
