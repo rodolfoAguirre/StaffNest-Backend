@@ -15,6 +15,7 @@ services:
       POSTGRES_DB: staffnest
       POSTGRES_USER: staffnest
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}"
+      JWT_SECRET: "${JWT_SECRET:-}"
 
     restart: unless-stopped
 
