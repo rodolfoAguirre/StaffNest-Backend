@@ -1,6 +1,8 @@
+import logging
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
+from threading import BoundedSemaphore
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
@@ -19,6 +21,21 @@ from sqlalchemy.orm import Session
 from app.models.auditoria import Auditoria, OperacionAuditoria
 from app.models.sesion import Sesion
 from app.models.usuario import EstatusUsuario, Rol, Usuario
+
+logger = logging.getLogger("staffnest.auth")
+# Los fallos solo cuentan dentro de esta ventana, despues se reinician
+VENTANA_FALLOS = timedelta(minutes=15)
+# Cuanto espera un login por un cupo de Argon2 antes de dar 503
+ESPERA_VERIFICACION = 2  # segundos
+
+MAX_INTENTOS = 5
+DURACION_BLOQUEO = timedelta(minutes=15)
+# TODO: CONFIRMAR QUE ESTOS ESTATUS SON LOS UNICOS QUE ESTAN PERMITIDOS
+ESTATUS_PERMITIDOS = {
+    EstatusUsuario.activo,
+    EstatusUsuario.en_vacaciones,
+    EstatusUsuario.en_permiso,
+}
 
 
 class RutaSesion(APIRoute):
@@ -43,11 +60,15 @@ router = APIRouter(
 bearer = HTTPBearer(auto_error=False)
 hasher = PasswordHasher()
 
+_verificaciones = BoundedSemaphore(4)
+
+# Para que el costo computacional no revele que el correo existe
+_HASH_DE_PRUEBA = hasher.hash("staffnest-login-hash-de-prueba")
+
 JWT_ALGORITHM = "HS256"
 JWT_ISSUER = "staffnest"
 JWT_AUDIENCE = "staffnest-api"
 DURACION_SESION = timedelta(hours=12)
-ESTATUS_BLOQUEADOS = {EstatusUsuario.baja, EstatusUsuario.transferido}
 
 
 class ConfiguracionJWT(BaseSettings):
@@ -57,11 +78,6 @@ class ConfiguracionJWT(BaseSettings):
 @lru_cache
 def configuracion_jwt() -> ConfiguracionJWT:
     return ConfiguracionJWT()
-
-
-@lru_cache
-def hash_de_prueba() -> str:
-    return hasher.hash(uuid4().hex)
 
 
 def obtener_db() -> Iterator[Session]:
@@ -109,11 +125,103 @@ def no_autenticado(
     )
 
 
+def ip_cliente(request: Request) -> str | None:
+    # Detrás de un proxy, configura uvicorn con
+    # --proxy-headers --forwarded-allow-ips=<ip del proxy>
+    return request.client.host if request.client else None
+
+
+def _con_zona(valor: datetime) -> datetime:
+    # Evita TypeError si alguna columna llega sin zona horaria.
+    return valor if valor.tzinfo is not None else valor.replace(tzinfo=UTC)
+
 def verificar_password(password: SecretStr, password_hash: str) -> bool:
+    # Espera un poco en lugar de rechazar al instante
+    if not _verificaciones.acquire(timeout=ESPERA_VERIFICACION):
+        raise HTTPException(
+            status_code=503,
+            detail="Servicio ocupado, intenta de nuevo",
+            headers={"Retry-After": "5"},
+        )
+
     try:
         return hasher.verify(password_hash, password.get_secret_value())
     except (InvalidHashError, VerificationError):
         return False
+    finally:
+        _verificaciones.release()
+
+
+def autenticar_login(db: Session, datos: InicioSesion, ip: str | None) -> Usuario:
+    correo = datos.correo.strip().lower()
+
+    fila = db.execute(
+        select(Usuario.id, Usuario.password).where(Usuario.correo == correo)
+    ).one_or_none()
+    usuario_id, hash_original = (fila[0], fila[1]) if fila is not None else (None, None)
+    db.rollback()
+
+    coincide = verificar_password(
+        datos.password,
+        hash_original or _HASH_DE_PRUEBA,
+    )
+
+    if usuario_id is None or not hash_original:
+        # Rastro del intento, sin registrar el correo (la gente a
+        # veces escribe la contraseña en ese campo)
+        logger.warning("login_fallido usuario_id=None ip=%s", ip)
+        raise no_autenticado("Credenciales inválidas")
+
+    usuario = db.scalar(
+        select(Usuario)
+        .where(Usuario.id == usuario_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    ahora = datetime.now(UTC)
+
+    if usuario is None or usuario.password != hash_original:
+        db.rollback()
+        logger.warning("login_fallido usuario_id=%s ip=%s motivo=cambio", usuario_id, ip)
+        raise no_autenticado("Credenciales inválidas")
+
+    if usuario.estatus not in ESTATUS_PERMITIDOS:
+        db.rollback()
+        logger.warning("login_fallido usuario_id=%s ip=%s motivo=estatus", usuario_id, ip)
+        raise no_autenticado("Credenciales inválidas")
+
+    if usuario.bloqueado_hasta is not None and _con_zona(usuario.bloqueado_hasta) > ahora:
+        db.rollback()
+        logger.warning("login_fallido usuario_id=%s ip=%s motivo=bloqueada", usuario_id, ip)
+        raise no_autenticado("Credenciales inválidas")
+
+    if not coincide:
+        # el contador se reinicia si el último fallo quedó fuera de la ventana.
+        if (
+            usuario.ultimo_fallo_en is None
+            or ahora - _con_zona(usuario.ultimo_fallo_en) > VENTANA_FALLOS
+        ):
+            usuario.intentos_fallidos = 0
+
+        usuario.intentos_fallidos += 1
+        usuario.ultimo_fallo_en = ahora
+
+        bloqueada = usuario.intentos_fallidos >= MAX_INTENTOS
+        if bloqueada:
+            usuario.intentos_fallidos = 0
+            usuario.bloqueado_hasta = ahora + DURACION_BLOQUEO
+
+        db.commit()
+        logger.warning("login_fallido usuario_id=%s ip=%s motivo=password", usuario_id, ip)
+        if bloqueada:
+            logger.warning("cuenta_bloqueada usuario_id=%s ip=%s", usuario_id, ip)
+        raise no_autenticado("Credenciales inválidas")
+
+    usuario.intentos_fallidos = 0
+    usuario.ultimo_fallo_en = None
+    usuario.bloqueado_hasta = None
+    # El endpoint confirma estos cambios junto con la sesión y su auditoría
+    return usuario
 
 
 def identidad_token(credenciales: Credenciales) -> tuple[UUID, int]:
@@ -150,7 +258,7 @@ def usuario_actual(identidad: IdentidadToken, db: Db) -> Usuario:
             Sesion.revocada_en.is_(None),
         )
     )
-    if usuario is None or usuario.estatus in ESTATUS_BLOQUEADOS:
+    if usuario is None or usuario.estatus not in ESTATUS_PERMITIDOS:
         raise no_autenticado()
     return usuario
 
@@ -179,31 +287,11 @@ def auditar_sesion(
 
 
 @router.post("", status_code=201)
-def iniciar_sesion(datos: InicioSesion, db: Db, response: Response) -> TokenSesion:
+def iniciar_sesion(
+    datos: InicioSesion, db: Db, request: Request, response: Response
+) -> TokenSesion:
     clave = configuracion_jwt().jwt_secret.get_secret_value()
-    usuario = db.scalar(
-        select(Usuario).where(Usuario.correo == datos.correo.strip())
-    )
-
-    # Tambien verifica un hash cuando el correo es desconocido
-    password_hash = usuario.password if usuario is not None else hash_de_prueba()
-    password_valido = verificar_password(datos.password, password_hash)
-    if usuario is None or not password_valido:
-        raise no_autenticado("Credenciales inválidas")
-
-    # Vuelve a leer al usuario bajo bloqueo antes de crear la sesión.
-    usuario = db.scalar(
-        select(Usuario)
-        .where(Usuario.id == usuario.id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    if (
-        usuario is None
-        or usuario.password != password_hash
-        or usuario.estatus in ESTATUS_BLOQUEADOS
-    ):
-        raise no_autenticado("Credenciales inválidas")
+    usuario = autenticar_login(db, datos, ip_cliente(request))
 
     ahora = datetime.now(UTC).replace(microsecond=0)
     expira_en = ahora + DURACION_SESION

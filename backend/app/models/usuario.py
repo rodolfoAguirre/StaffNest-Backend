@@ -1,6 +1,7 @@
 from enum import StrEnum
+from datetime import datetime
 
-from sqlalchemy import Enum, ForeignKey, Identity, String
+from sqlalchemy import Enum, ForeignKey, Identity, String, DateTime
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -39,3 +40,6 @@ class Usuario(Base):
     turno_template_id: Mapped[int | None] = mapped_column(
         ForeignKey("turno_template.id")
     )
+    intentos_fallidos: Mapped[int] = mapped_column(default=0, server_default="0")
+    bloqueado_hasta: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ultimo_fallo_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
