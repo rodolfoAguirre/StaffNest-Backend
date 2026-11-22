@@ -1,23 +1,31 @@
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from functools import lru_cache
 from threading import BoundedSemaphore
-from typing import Annotated, Any
+from typing import Any
 from uuid import UUID, uuid4
 
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
-from pydantic_settings import BaseSettings
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.dependencias import (
+    ESTATUS_PERMITIDOS,
+    JWT_ALGORITHM,
+    JWT_AUDIENCE,
+    JWT_ISSUER,
+    Db,
+    IdentidadToken,
+    UsuarioActual,
+    configuracion_jwt,
+    no_autenticado,
+)
 from app.models.auditoria import Auditoria, OperacionAuditoria
 from app.models.sesion import Sesion
 from app.models.usuario import EstatusUsuario, Rol, Usuario
@@ -30,12 +38,6 @@ ESPERA_VERIFICACION = 2  # segundos
 
 MAX_INTENTOS = 5
 DURACION_BLOQUEO = timedelta(minutes=15)
-# TODO: CONFIRMAR QUE ESTOS ESTATUS SON LOS UNICOS QUE ESTAN PERMITIDOS
-ESTATUS_PERMITIDOS = {
-    EstatusUsuario.activo,
-    EstatusUsuario.en_vacaciones,
-    EstatusUsuario.en_permiso,
-}
 
 
 class RutaSesion(APIRoute):
@@ -57,7 +59,7 @@ router = APIRouter(
     tags=["Sesiones"],
     route_class=RutaSesion,
 )
-bearer = HTTPBearer(auto_error=False)
+
 hasher = PasswordHasher()
 
 _verificaciones = BoundedSemaphore(4)
@@ -65,31 +67,8 @@ _verificaciones = BoundedSemaphore(4)
 # Para que el costo computacional no revele que el correo existe
 _HASH_DE_PRUEBA = hasher.hash("staffnest-login-hash-de-prueba")
 
-JWT_ALGORITHM = "HS256"
-JWT_ISSUER = "staffnest"
-JWT_AUDIENCE = "staffnest-api"
+
 DURACION_SESION = timedelta(hours=12)
-
-
-class ConfiguracionJWT(BaseSettings):
-    jwt_secret: SecretStr = Field(min_length=32)
-
-
-@lru_cache
-def configuracion_jwt() -> ConfiguracionJWT:
-    return ConfiguracionJWT()
-
-
-def obtener_db() -> Iterator[Session]:
-    # Carga las variables de PostgreSQL al atender una ruta que usa la base.
-    from app.db.session import SessionLocal
-
-    with SessionLocal() as db:
-        yield db
-
-
-Db = Annotated[Session, Depends(obtener_db)]
-Credenciales = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
 
 
 class InicioSesion(BaseModel):
@@ -113,17 +92,6 @@ class UsuarioSesion(BaseModel):
     rol: Rol
     estatus: EstatusUsuario
     estancia_id: int | None
-
-
-def no_autenticado(
-    mensaje: str = "Sesión inválida o expirada",
-) -> HTTPException:
-    return HTTPException(
-        status_code=401,
-        detail=mensaje,
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-
 
 def ip_cliente(request: Request) -> str | None:
     # Detrás de un proxy, configura uvicorn con
@@ -223,46 +191,6 @@ def autenticar_login(db: Session, datos: InicioSesion, ip: str | None) -> Usuari
     # El endpoint confirma estos cambios junto con la sesión y su auditoría
     return usuario
 
-
-def identidad_token(credenciales: Credenciales) -> tuple[UUID, int]:
-    if credenciales is None:
-        raise no_autenticado()
-
-    clave = configuracion_jwt().jwt_secret.get_secret_value()
-    try:
-        claims = jwt.decode(
-            credenciales.credentials,
-            clave,
-            algorithms=[JWT_ALGORITHM],
-            issuer=JWT_ISSUER,
-            audience=JWT_AUDIENCE,
-            options={"require": ["sub", "jti", "iat", "exp", "iss", "aud"]},
-        )
-        return UUID(claims["jti"]), int(claims["sub"])
-    except (jwt.InvalidTokenError, ValueError, TypeError):
-        raise no_autenticado() from None
-
-
-IdentidadToken = Annotated[tuple[UUID, int], Depends(identidad_token)]
-
-
-def usuario_actual(identidad: IdentidadToken, db: Db) -> Usuario:
-    jti, usuario_id = identidad
-    usuario = db.scalar(
-        select(Usuario)
-        .join(Sesion, Sesion.usuario_id == Usuario.id)
-        .where(
-            Sesion.jti == jti,
-            Sesion.usuario_id == usuario_id,
-            Sesion.expira_en > datetime.now(UTC),
-            Sesion.revocada_en.is_(None),
-        )
-    )
-    if usuario is None or usuario.estatus not in ESTATUS_PERMITIDOS:
-        raise no_autenticado()
-    return usuario
-
-
 def auditar_sesion(
     db: Session,
     usuario: Usuario,
@@ -333,9 +261,7 @@ def iniciar_sesion(
 
 
 @router.get("/actual")
-def obtener_sesion_actual(
-    usuario: Annotated[Usuario, Depends(usuario_actual)],
-) -> UsuarioSesion:
+def obtener_sesion_actual(usuario: UsuarioActual) -> UsuarioSesion:
     return UsuarioSesion.model_validate(usuario)
 
 
