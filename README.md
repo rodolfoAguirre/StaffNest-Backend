@@ -1,6 +1,8 @@
 # StaffNest-Backend
 
-StaffNest-Backend es la base de la API de StaffNest. La versión `0.1.0` incluye una comprobación de salud HTTP, documentación interactiva y un flujo de integración continua. Docker Compose define la API y PostgreSQL 17. SQLAlchemy define el modelo de datos y Alembic administra las migraciones del esquema.
+StaffNest-Backend es la base de la API de StaffNest. La versión `0.1.0` incluye sesiones JWT, administración de usuarios, permisos delegados, comprobaciones HTTP, documentación interactiva y un flujo de integración continua. Docker Compose define la API y PostgreSQL 17. SQLAlchemy define el modelo de datos y Alembic administra las migraciones del esquema.
+
+Para integrar el frontend, consulta la [guía de consumo de endpoints](docs/api/README.md), con autenticación, reglas por rol, solicitudes, respuestas, errores y ejemplos de JavaScript.
 
 ## Índice
 
@@ -30,12 +32,12 @@ StaffNest-Backend es la base de la API de StaffNest. La versión `0.1.0` incluye
 
 | Componente | Estado | Alcance |
 | --- | --- | --- |
-| API local | Implementada | `GET /health`, documentación automática y servidor de desarrollo. |
+| API local | Implementada | Sesiones JWT, usuarios, permisos, `GET /health`, `GET /api/v1/ping`, documentación automática y servidor de desarrollo. |
 | Pruebas y calidad | Implementadas | Una prueba de integración HTTP con `TestClient` y configuración de Ruff para linting y formato. |
 | GitHub Actions | Configurada | Workflow de CI con un job para el backend. |
-| Configuración de base de datos | Implementada | `Settings` lee cinco variables de entorno. Compose proporciona cuatro valores y toma la contraseña de `.env` o del entorno del proceso. |
+| Configuración de acceso | Implementada | `Settings` lee las variables de PostgreSQL. La autenticación requiere además `JWT_SECRET`, que Compose recibe del entorno privado. |
 | Docker y Compose | Configurados | Imagen de la API, servicio PostgreSQL 17, red de proyecto y volumen persistente. |
-| PostgreSQL y Alembic | Esquema implementado | Motor y sesiones de SQLAlchemy, 17 modelos y una migración inicial que se aplica manualmente. Las rutas HTTP actuales funcionan sin consultar la base de datos. |
+| PostgreSQL y Alembic | Implementados | Motor y sesiones de SQLAlchemy y migraciones versionadas. Las rutas de acceso consultan PostgreSQL. |
 | Prometheus, Grafana y Cloudflare Tunnel | Pendientes | Los archivos de infraestructura correspondientes están vacíos. |
 | MinIO | Opcional y pendiente | Previsto como almacenamiento de objetos, sujeto a que el proyecto lo necesite. |
 
@@ -63,7 +65,7 @@ La versión del paquete y de la API es `0.1.0`. [`backend/pyproject.toml`](backe
 
 ## Arquitectura
 
-En desarrollo, puedes ejecutar Uvicorn directamente o levantar la API con Compose. Ambas opciones sirven la API en `127.0.0.1:8000`. En Compose, PostgreSQL es accesible como `db:5432` desde la red interna del proyecto. Alembic usa esa red para aplicar migraciones. Las rutas HTTP actuales responden sin usar PostgreSQL.
+En desarrollo, puedes ejecutar Uvicorn directamente o levantar la API con Compose. Ambas opciones sirven la API en `127.0.0.1:8000`. En Compose, PostgreSQL es accesible como `db:5432` desde la red interna del proyecto. Alembic usa esa red para aplicar migraciones. Las rutas de acceso usan PostgreSQL. `/health`, `/api/v1/ping` y la documentación funcionan de manera independiente de la base de datos.
 
 ```mermaid
 flowchart LR
@@ -211,7 +213,7 @@ StaffNest-Backend/
 
 | Grupo | Paquetes | Instalación desde `backend` |
 | --- | --- | --- |
-| Principales | `fastapi`, `uvicorn[standard]`, `pydantic-settings`, `sqlalchemy`, `psycopg[binary]`, `alembic` | `python -m pip install -e .` |
+| Principales | `fastapi`, `uvicorn[standard]`, `pydantic-settings`, `sqlalchemy`, `psycopg[binary]`, `alembic`, `PyJWT`, `argon2-cffi` | `python -m pip install -e .` |
 | Extra `dev` | `httpx2`, `pytest`, `ruff`, además de las dependencias principales | `python -m pip install -e ".[dev]"` |
 
 `-e` instala el proyecto en modo editable, de modo que los cambios al código fuente se reflejan sin reinstalar el paquete. `[dev]` selecciona las dependencias adicionales para pruebas y revisión de código. Setuptools descubre únicamente `app` y sus subpaquetes. Para ejecutar Alembic se necesitan también `alembic.ini` y `migrations/` del repositorio. Si cambias las dependencias en `pyproject.toml`, vuelve a ejecutar la instalación.
@@ -236,15 +238,16 @@ Presiona `Ctrl+C` en la terminal del servidor para detenerlo.
 
 ## Endpoints
 
-Todas las rutas de la tabla se consultan con `GET`, esperan una solicitud sin cuerpo y devuelven `200 OK` en una consulta normal. FastAPI registra también `HEAD` para `/openapi.json`, `/docs`, `/docs/oauth2-redirect` y `/redoc`. Una solicitud `HEAD` devuelve los encabezados y el estado `200` sin cuerpo.
+La [guía de consumo para frontend](docs/api/README.md) documenta los 16 endpoints de aplicación y las rutas de documentación, con ejemplos de solicitudes y respuestas, validaciones, roles, paginación y errores.
 
-| Ruta | Descripción | Parámetros | Ejemplo de respuesta |
-| --- | --- | --- | --- |
-| `/health` | Confirma que la aplicación responde por HTTP. | Ninguno. | `{"status":"ok"}` |
-| `/openapi.json` | Entrega el esquema OpenAPI generado por FastAPI. | Ninguno. | JSON con campos como `"info": {"title": "StaffNest API", "version": "0.1.0"}` y `"paths"`. |
-| `/docs` | Muestra la interfaz interactiva Swagger UI. | Ninguno. | HTML con el título `StaffNest API - Swagger UI`. |
-| `/docs/oauth2-redirect` | Página auxiliar que FastAPI registra para Swagger UI. La API aún carece de autenticación. | Sin parámetros declarados por FastAPI. | HTML con el script que usa Swagger UI para completar una redirección de OAuth2. |
-| `/redoc` | Muestra la documentación con ReDoc. | Ninguno. | HTML con el elemento `<redoc spec-url="/openapi.json">`. |
+| Grupo | Rutas y operaciones |
+| --- | --- |
+| Comprobaciones públicas | `GET /health` y `GET /api/v1/ping`. |
+| Sesiones | Inicio de sesión, consulta del usuario autenticado y cierre de la sesión actual. |
+| Usuarios | Listado, detalle, alta y reingreso, edición, turno propio del responsable, baja y traslado. |
+| Permisos | Catálogo, consulta de concesiones y concesión o retirada de permisos a asistentes. |
+
+Las rutas protegidas reciben `Authorization: Bearer <access_token>`. El inicio de sesión necesita una cuenta existente, PostgreSQL preparado y `JWT_SECRET` configurado en el backend. Revisa también los requisitos de proxy o CORS de la guía para consumir la API desde el navegador.
 
 Con el servidor en ejecución puedes probar el endpoint de salud desde otra terminal.
 
@@ -254,7 +257,7 @@ Invoke-RestMethod http://127.0.0.1:8000/health
 
 ## Organización de FastAPI
 
-[`main.py`](backend/app/main.py) crea la instancia `FastAPI` e incluye `api_router`. [`api/router.py`](backend/app/api/router.py) agrupa los routers de [`api/routes/`](backend/app/api/routes/), donde [`health.py`](backend/app/api/routes/health.py) registra el endpoint `/health` con la etiqueta `Health`. El router principal se incluye sin prefijo, así que `/health` queda directamente bajo la URL base.
+[`main.py`](backend/app/main.py) crea la instancia `FastAPI` e incluye `api_router`. [`api/router.py`](backend/app/api/router.py) agrupa los routers de salud, sesiones, usuarios y permisos, y registra `/api/v1/ping`. Los routers de acceso están en [`api/routes/acceso/`](backend/app/api/routes/acceso/). El router principal se incluye sin prefijo, así que cada ruta conserva el prefijo definido por su router.
 
 **Ejemplo de ampliación.** Para agregar un router, crea un módulo como `backend/app/api/routes/example.py`, define su `APIRouter` y registra sus rutas en él.
 
@@ -371,7 +374,7 @@ docker compose run --rm --no-deps -v "${backendPath}:/code:ro" api python -B -m 
 docker compose run --rm --no-deps -v "${backendPath}:/code:ro" api python -B -m alembic current
 ```
 
-En el esquema actual, `current` debe mostrar `c218074e6f7c (head)`. `GET /health` comprueba únicamente que la API responde por HTTP. Usa `alembic current` para comprobar la versión aplicada en PostgreSQL.
+En el esquema actual, `current` debe mostrar `0fa5efcc77e0 (head)`. `GET /health` comprueba únicamente que la API responde por HTTP. Usa `alembic current` para comprobar la versión aplicada en PostgreSQL.
 
 ## Prometheus y Grafana
 
@@ -383,7 +386,7 @@ Cloudflare Tunnel permitirá dirigir solicitudes externas a la API mediante un c
 
 ## Variables de entorno y seguridad
 
-[`.env.example`](.env.example) declara `POSTGRES_PASSWORD` sin valor. Para usar Compose, configura la contraseña en el `.env` de la raíz o en el entorno de la terminal. Compose inyecta las siguientes variables en los contenedores correspondientes.
+[`.env.example`](.env.example) declara `POSTGRES_PASSWORD` sin valor. Para usar Compose, configura la contraseña en el `.env` de la raíz o en el entorno de la terminal. Agrega también `JWT_SECRET` para habilitar la autenticación. Compose inyecta las siguientes variables en los contenedores correspondientes.
 
 | Variable | Valor en Compose | Uso |
 | --- | --- | --- |
@@ -392,8 +395,9 @@ Cloudflare Tunnel permitirá dirigir solicitudes externas a la API mediante un c
 | `POSTGRES_DB` | `staffnest` | Nombre de la base de datos para `api` y `db`. |
 | `POSTGRES_USER` | `staffnest` | Usuario de PostgreSQL para `api` y `db`. |
 | `POSTGRES_PASSWORD` | Obligatoria y sin valor predeterminado | Contraseña para `api` y `db`. |
+| `JWT_SECRET` | Se transmite al servicio `api`, con cadena vacía como valor predeterminado | Secreto privado de al menos 32 caracteres, obligatorio para las operaciones con JWT. |
 
-`Settings` lee estas variables del entorno del proceso al cargar la conexión a la base de datos. El archivo `.env` de la raíz sirve a Compose para interpolar la contraseña. Uvicorn local puede servir `/health` y la documentación sin ese archivo.
+`Settings` lee las variables de PostgreSQL del entorno del proceso al cargar la conexión. `ConfiguracionJWT` lee `JWT_SECRET` al validar o emitir tokens. El archivo `.env` de la raíz sirve a Compose para interpolar estos valores. Uvicorn local puede servir `/health`, `/api/v1/ping` y la documentación sin ese archivo. Al ejecutar Uvicorn directamente, las operaciones de acceso necesitan que las variables estén definidas en el entorno del proceso.
 
 - Mantén `.env`, los archivos locales `.env.*` y `.venv` fuera de Git. [`.gitignore`](.gitignore) ya contempla estos archivos y conserva `.env.example` como plantilla versionable.
 - Guarda contraseñas, tokens y credenciales de Cloudflare en un gestor de secretos o en la configuración privada del entorno. Evita incluirlos en commits, logs o ejemplos del README.
