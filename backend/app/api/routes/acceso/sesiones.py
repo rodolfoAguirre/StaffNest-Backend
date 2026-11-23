@@ -1,12 +1,10 @@
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from threading import BoundedSemaphore
 from typing import Any
 from uuid import UUID, uuid4
 
 import jwt
-from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -29,12 +27,11 @@ from app.dependencias import (
 from app.models.auditoria import Auditoria, OperacionAuditoria
 from app.models.sesion import Sesion
 from app.models.usuario import EstatusUsuario, Rol, Usuario
+from app.password_utils import cupo_argon2, hasher
 
 logger = logging.getLogger("staffnest.auth")
 # Los fallos solo cuentan dentro de esta ventana, despues se reinician
 VENTANA_FALLOS = timedelta(minutes=15)
-# Cuanto espera un login por un cupo de Argon2 antes de dar 503
-ESPERA_VERIFICACION = 2  # segundos
 
 MAX_INTENTOS = 5
 DURACION_BLOQUEO = timedelta(minutes=15)
@@ -59,10 +56,6 @@ router = APIRouter(
     tags=["Sesiones"],
     route_class=RutaSesion,
 )
-
-hasher = PasswordHasher()
-
-_verificaciones = BoundedSemaphore(4)
 
 # Para que el costo computacional no revele que el correo existe
 _HASH_DE_PRUEBA = hasher.hash("staffnest-login-hash-de-prueba")
@@ -104,20 +97,11 @@ def _con_zona(valor: datetime) -> datetime:
     return valor if valor.tzinfo is not None else valor.replace(tzinfo=UTC)
 
 def verificar_password(password: SecretStr, password_hash: str) -> bool:
-    # Espera un poco en lugar de rechazar al instante
-    if not _verificaciones.acquire(timeout=ESPERA_VERIFICACION):
-        raise HTTPException(
-            status_code=503,
-            detail="Servicio ocupado, intenta de nuevo",
-            headers={"Retry-After": "5"},
-        )
-
-    try:
-        return hasher.verify(password_hash, password.get_secret_value())
-    except (InvalidHashError, VerificationError):
-        return False
-    finally:
-        _verificaciones.release()
+    with cupo_argon2():
+        try:
+            return hasher.verify(password_hash, password.get_secret_value())
+        except (InvalidHashError, VerificationError):
+            return False
 
 
 def autenticar_login(db: Session, datos: InicioSesion, ip: str | None) -> Usuario:
