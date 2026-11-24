@@ -276,3 +276,283 @@ def test_alta_delegada_a_asistente(api, sesion_dummy):
             esperar(api.post(f"{USUARIOS}/{empleado_id}/baja",
                              headers=norte, json=baja), 204)
         esperar(api.post(f"{ruta_asistente}/baja", headers=norte, json=baja), 204)
+
+
+@pytest.mark.parametrize(
+    "catalogo",
+    ["tipos-personal", "tipos-solicitud", "tipos-incidente"],
+)
+def test_lectura_catalogos(api, sesion_dummy, catalogo):
+    ruta = f"/api/v1/catalogos/{catalogo}"
+    assert api.get(ruta).status_code == 401
+
+    referencia = None
+    for cuenta in (
+        "empleado.norte",
+        "asistente.norte",
+        "responsable.norte",
+        "presidente",
+    ):
+        respuesta = api.get(ruta, headers=sesion_dummy(cuenta))
+        assert respuesta.status_code == 200, f"{cuenta}: {respuesta.status_code}"
+
+        opciones = respuesta.json()
+        assert isinstance(opciones, list)
+        for opcion in opciones:
+            assert set(opcion) == {"id", "nombre"}
+            assert isinstance(opcion["id"], int)
+            assert isinstance(opcion["nombre"], str)
+
+        if referencia is None:
+            referencia = opciones
+        else:
+            assert opciones == referencia
+
+ESTANCIAS = "/api/v1/estancias"
+
+
+@pytest.mark.parametrize("ruta", [ESTANCIAS, f"{ESTANCIAS}/4"])
+def test_estancias_requieren_sesion(api, ruta):
+    assert api.get(ruta).status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("cuenta", "propia", "ajena"),
+    [
+        ("empleado.norte", 4, 5),
+        ("responsable.norte", 4, 5),
+        ("asistente.norte", 4, 5),
+        ("responsable.sur", 5, 4),
+    ],
+)
+def test_estancias_alcance_local(api, sesion_dummy, cuenta, propia, ajena):
+    headers = sesion_dummy(cuenta)
+
+    assert api.get(ESTANCIAS, headers=headers).status_code == 403
+
+    detalle = api.get(f"{ESTANCIAS}/{propia}", headers=headers)
+    assert detalle.status_code == 200
+    assert detalle.json()["id"] == propia
+    assert set(detalle.json()) == {
+        "id", "nombre", "calle", "numero_exterior", "colonia",
+        "codigo_postal", "ciudad", "municipio", "estado",
+    }
+
+    fuera = api.get(f"{ESTANCIAS}/{ajena}", headers=headers)
+    inexistente = api.get(f"{ESTANCIAS}/-1", headers=headers)
+    assert fuera.status_code == inexistente.status_code == 404
+    assert fuera.json() == inexistente.json()
+
+
+def test_estancias_presidente(api, sesion_dummy):
+    headers = sesion_dummy("presidente")
+
+    listado = api.get(ESTANCIAS, headers=headers, params={"limite": 100})
+    assert listado.status_code == 200
+    filas = listado.json()
+    assert {4, 5} <= {fila["id"] for fila in filas}
+    assert all(set(fila) == {"id", "nombre"} for fila in filas)
+
+    for estancia_id in (4, 5):
+        detalle = api.get(f"{ESTANCIAS}/{estancia_id}", headers=headers)
+        assert detalle.status_code == 200
+        assert detalle.json()["id"] == estancia_id
+
+    assert api.get(f"{ESTANCIAS}/-1", headers=headers).status_code == 404
+
+
+def test_autoridades_de_estancia_propia(api, sesion_dummy):
+    headers = sesion_dummy("empleado.norte")
+    respuesta = api.get(f"{ESTANCIAS}/4/autoridades", headers=headers)
+    assert respuesta.status_code == 200
+
+    autoridades = respuesta.json()
+    por_correo = {persona["correo"]: persona["rol"] for persona in autoridades}
+
+    assert por_correo["responsable.norte@staffnest.test"] == "responsable"
+    assert por_correo["asistente.norte@staffnest.test"] == "asistente"
+    assert "responsable.sur@staffnest.test" not in por_correo
+    assert "empleado.norte@staffnest.test" not in por_correo
+
+    for persona in autoridades:
+        assert set(persona) == {"nombre", "apellido", "correo", "rol"}
+        assert persona["rol"] in {"responsable", "asistente"}
+
+
+def test_autoridades_fuera_de_estancia(api, sesion_dummy):
+    headers = sesion_dummy("empleado.norte")
+    ajena = api.get(f"{ESTANCIAS}/5/autoridades", headers=headers)
+    inexistente = api.get(f"{ESTANCIAS}/-1/autoridades", headers=headers)
+
+    assert ajena.status_code == inexistente.status_code == 404
+    assert ajena.json() == inexistente.json()
+
+
+@pytest.mark.parametrize("cuenta", ["responsable.norte", "asistente.norte", "presidente"])
+def test_autoridades_requiere_rol_empleado(api, sesion_dummy, cuenta):
+    respuesta = api.get(f"{ESTANCIAS}/4/autoridades", headers=sesion_dummy(cuenta))
+    assert respuesta.status_code == 403
+
+
+def test_autoridades_sin_sesion(api):
+    assert api.get(f"{ESTANCIAS}/4/autoridades").status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("cuenta", "campos"),
+    [
+        ("empleado.norte", {"id", "nombre"}),
+        ("responsable.norte", {"id", "nombre", "min_personal_requerido"}),
+        ("presidente", {"id", "nombre", "min_personal_requerido"}),
+    ],
+)
+def test_salas_campos_y_estancia(api, sesion_dummy, cuenta, campos):
+    respuesta = api.get(f"{ESTANCIAS}/4/salas", headers=sesion_dummy(cuenta))
+    assert respuesta.status_code == 200
+
+    salas = respuesta.json()
+    por_nombre = {s["nombre"]: s for s in salas}
+    assert "Sala prueba Norte" in por_nombre
+    assert "Sala prueba Sur" not in por_nombre
+    assert all(set(s) == campos for s in salas)
+
+    if "min_personal_requerido" in campos:
+        assert por_nombre["Sala prueba Norte"]["min_personal_requerido"] == 2
+
+
+def test_salas_alcance(api, sesion_dummy):
+    ruta = f"{ESTANCIAS}/5/salas"
+    assert api.get(ruta).status_code == 401
+    assert api.get(ruta, headers=sesion_dummy("responsable.norte")).status_code == 404
+
+    global_ = api.get(ruta, headers=sesion_dummy("presidente"))
+    assert global_.status_code == 200
+    assert "Sala prueba Sur" in {s["nombre"] for s in global_.json()}
+
+
+def test_salas_permiso_delegado(api, sesion_dummy):
+    responsable = sesion_dummy("responsable.norte")
+    asistente = sesion_dummy("asistente.norte")
+    concesion = "/api/v1/usuarios/5/permisos/sala.ver"
+    ruta = f"{ESTANCIAS}/4/salas"
+
+    permisos = api.get("/api/v1/usuarios/5/permisos", headers=responsable)
+    assert permisos.status_code == 200
+    tenia_permiso = any(p["clave"] == "sala.ver" for p in permisos.json())
+
+    try:
+        assert api.delete(concesion, headers=responsable).status_code == 204
+        assert api.get(ruta, headers=asistente).status_code == 403
+
+        assert api.put(concesion, headers=responsable).status_code == 204
+        lectura = api.get(ruta, headers=asistente)
+        assert lectura.status_code == 200
+        norte = next(s for s in lectura.json() if s["nombre"] == "Sala prueba Norte")
+        assert norte["min_personal_requerido"] == 2
+        assert api.get(f"{ESTANCIAS}/5/salas", headers=asistente).status_code == 404
+    finally:
+        metodo = "PUT" if tenia_permiso else "DELETE"
+        api.request(metodo, concesion, headers=responsable).raise_for_status()
+
+
+def test_crear_sala_requiere_sesion_y_estancia_propia(api, sesion_dummy):
+    ruta = f"{ESTANCIAS}/4/salas"
+    datos = {
+        "nombre": f"Sala prueba {uuid4().hex[:8]}",
+        "min_personal_requerido": 2,
+    }
+
+    esperar(api.post(ruta, json=datos), 401)
+    esperar(api.post(ruta, headers=sesion_dummy("empleado.norte"), json=datos), 403)
+    esperar(api.post(ruta, headers=sesion_dummy("responsable.sur"), json=datos), 404)
+
+
+def test_ciclo_escritura_salas(api, sesion_dummy):
+    norte = sesion_dummy("responsable.norte")
+    sur = sesion_dummy("responsable.sur")
+    empleado = sesion_dummy("empleado.norte")
+    listado = f"{ESTANCIAS}/4/salas"
+    datos = {
+        "nombre": f"Sala prueba {uuid4().hex[:8]}",
+        "min_personal_requerido": 2,
+    }
+
+    esperar(api.post(listado, headers=norte, json={
+        **datos, "min_personal_requerido": -1,
+    }), 422)
+
+    creada = esperar(api.post(listado, headers=norte, json=datos), 201).json()
+    sala_id = creada["id"]
+    ruta = f"/api/v1/salas/{sala_id}"
+    eliminada = False
+
+    try:
+        assert creada["nombre"] == datos["nombre"]
+        assert creada["min_personal_requerido"] == 2
+
+        cambio = {"min_personal_requerido": 0}
+        for headers, estado in (({}, 401), (empleado, 403), (sur, 404)):
+            esperar(api.patch(ruta, headers=headers, json=cambio), estado)
+            esperar(api.delete(ruta, headers=headers), estado)
+
+        for invalido in (
+            {},
+            {"nombre": "   "},
+            {"min_personal_requerido": -1},
+            {"estancia_id": 5},
+        ):
+            esperar(api.patch(ruta, headers=norte, json=invalido), 422)
+
+        editada = esperar(api.patch(ruta, headers=norte, json=cambio), 200).json()
+        assert editada["nombre"] == datos["nombre"]
+        assert editada["min_personal_requerido"] == 0
+
+        salas = esperar(api.get(listado, headers=norte), 200).json()
+        guardada = next(sala for sala in salas if sala["id"] == sala_id)
+        assert guardada["min_personal_requerido"] == 0
+
+        esperar(api.delete(ruta, headers=norte), 204)
+        eliminada = True
+
+        salas = esperar(api.get(listado, headers=norte), 200).json()
+        assert sala_id not in {sala["id"] for sala in salas}
+    finally:
+        if not eliminada:
+            esperar(api.delete(ruta, headers=norte), 204)
+
+
+def test_personal_estancia_acceso(api, sesion_dummy):
+    norte = f"{ESTANCIAS}/4/personal"
+    sur = f"{ESTANCIAS}/5/personal"
+    responsable = sesion_dummy("responsable.norte")
+
+    esperar(api.get(norte), 401)
+    esperar(api.get(norte, headers=sesion_dummy("empleado.norte")), 403)
+    esperar(api.get(sur, headers=responsable), 404)
+
+    filas_norte = esperar(api.get(norte, headers=responsable), 200).json()
+    assert 6 in {fila["id"] for fila in filas_norte}
+    assert all(fila["estancia_id"] == 4 for fila in filas_norte)
+    assert all("password" not in fila for fila in filas_norte)
+
+    presidencia = sesion_dummy("presidente")
+    filas_sur = esperar(api.get(sur, headers=presidencia), 200).json()
+    assert 7 in {fila["id"] for fila in filas_sur}
+    assert all(fila["estancia_id"] == 5 for fila in filas_sur)
+
+
+def test_personal_estancia_filtros(api, sesion_dummy):
+    ruta = f"{ESTANCIAS}/4/personal"
+    headers = sesion_dummy("responsable.norte")
+
+    filas = esperar(api.get(ruta, headers=headers, params={
+        "estatus": "activo",
+        "limite": 1,
+        "referencia": "2026-11-24T12:00:00-06:00",
+    }), 200).json()
+    assert len(filas) == 1
+    assert filas[0]["estatus"] == "activo"
+
+    esperar(api.get(ruta, headers=headers, params={
+        "referencia": "2026-11-24T12:00:00",
+    }), 422)
