@@ -38,7 +38,7 @@ Para integrar el frontend, consulta la [guía de consumo de endpoints](docs/api/
 | Configuración de acceso | Implementada | `Settings` lee las variables de PostgreSQL. La autenticación requiere además `JWT_SECRET`, que Compose recibe del entorno privado. |
 | Docker y Compose | Configurados | Imagen de la API, servicio PostgreSQL 17, red de proyecto y volumen persistente. |
 | PostgreSQL y Alembic | Implementados | Motor y sesiones de SQLAlchemy y migraciones versionadas. Las rutas de acceso consultan PostgreSQL. |
-| Prometheus, Grafana y Cloudflare Tunnel | Pendientes | Los archivos de infraestructura correspondientes están vacíos. |
+| Prometheus, Grafana y Cloudflare Tunnel | Preparados, no desplegados | Archivos y overlays opcionales en `infrastructure/`; pendientes de validación en la VM. |
 | MinIO | Opcional y pendiente | Previsto como almacenamiento de objetos, sujeto a que el proyecto lo necesite. |
 
 ## Stack tecnológico
@@ -378,11 +378,11 @@ En el esquema actual, `current` debe mostrar `0fa5efcc77e0 (head)`. `GET /health
 
 ## Prometheus y Grafana
 
-Prometheus recolectará las métricas de la API y Grafana las consultará para mostrarlas en dashboards. Los puertos previstos son **9090 para Prometheus** y **3000 para Grafana**. Las configuraciones de recolección y aprovisionamiento están vacías. El endpoint de métricas y los dashboards siguen pendientes.
+El monitoreo está preparado de forma **opcional** en `compose.monitoring.yaml`: Prometheus recolecta las métricas privadas del puerto `api:9000` y Grafana aprovisiona su fuente de datos y el dashboard `StaffNest > API Overview`. Los puertos 9090 y 3000 se publican solo en `127.0.0.1` para acceso mediante túnel SSH. No forma parte del autodeploy. Consulta la [guía de infraestructura](infrastructure/README.md) antes de iniciarlo.
 
 ## Cloudflare Tunnel
 
-Cloudflare Tunnel permitirá dirigir solicitudes externas a la API mediante un conector que inicia la conexión hacia Cloudflare. [`infrastructure/cloudflared/config.yml`](infrastructure/cloudflared/config.yml) está vacío y la integración está pendiente. Cuando se configure, limita las rutas externas a los servicios previstos y mantén PostgreSQL, Prometheus y los demás servicios internos en la red privada, con controles de acceso para cualquier acceso remoto autorizado.
+Cloudflare Tunnel tiene una plantilla **opcional y desactivada** en `compose.tunnel.yaml`. Su configuración se administra en el dashboard de Cloudflare, con destino interno `http://api:8000`; el token vive solo en el `.env` privado de la VM. Antes de activar el túnel, el equipo debe aprobar el hostname y revisar la seguridad pública de la API. Consulta la [guía de infraestructura](infrastructure/README.md).
 
 ## Variables de entorno y seguridad
 
