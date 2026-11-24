@@ -1,0 +1,7 @@
+# Configuración informativa: NO se monta en el servicio Docker.
+# StaffNest utiliza un túnel Cloudflare administrado desde el dashboard.
+# En Cloudflare, el hostname público debe apuntar a http://api:8000
+# (DNS interno de Docker Compose, NO localhost).
+# El token se configura SOLO en el .env privado de la VM mediante
+# CLOUDFLARE_TUNNEL_TOKEN. Nunca guardarlo en este repositorio.
+# No publicar Grafana, Prometheus, PostgreSQL ni api:9000.

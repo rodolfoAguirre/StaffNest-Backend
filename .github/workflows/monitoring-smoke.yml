@@ -1,0 +1,115 @@
+name: StaffNest Monitoring Smoke Test
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/monitoring-smoke.yml"
+      - "backend/app/main.py"
+      - "backend/app/observability.py"
+      - "backend/pyproject.toml"
+      - "backend/tests/test_observability.py"
+      - "compose.yaml"
+      - "compose.monitoring.yaml"
+      - "infrastructure/prometheus/**"
+      - "infrastructure/grafana/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  monitoring-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Valores de prueba temporales del runner; NO son secretos reales.
+      POSTGRES_PASSWORD: local_ci_only_postgres
+      JWT_SECRET: local_ci_only_not_a_production_secret_1234567890
+      GRAFANA_ADMIN_USER: admin
+      GRAFANA_ADMIN_PASSWORD: local_ci_only_grafana
+
+    steps:
+      - name: Checkout de la rama del PR
+        uses: actions/checkout@v4
+
+      - name: Verificar Docker Compose
+        run: docker compose version
+
+      - name: Validar Compose antes de arrancar
+        run: docker compose -f compose.yaml -f compose.monitoring.yaml config --quiet
+
+      - name: Levantar servicios aislados en el runner de GitHub
+        run: |
+          docker compose -f compose.yaml -f compose.monitoring.yaml \
+            up -d --build db api prometheus grafana
+
+      - name: Probar API, scrape de Prometheus y Grafana
+        run: |
+          python3 - <<'PY'
+          import base64
+          import json
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          def get(url, auth=False):
+              headers = {}
+              if auth:
+                  pair = b"admin:local_ci_only_grafana"
+                  headers["Authorization"] = "Basic " + base64.b64encode(pair).decode()
+              request = urllib.request.Request(url, headers=headers)
+              with urllib.request.urlopen(request, timeout=4) as response:
+                  return response.read().decode()
+
+          def eventually(name, condition, attempts=60):
+              last_error = None
+              for _ in range(attempts):
+                  try:
+                      result = condition()
+                      if result:
+                          print(name + ": OK")
+                          return result
+                  except (OSError, ValueError, KeyError) as e:
+                      last_error = e
+                  time.sleep(3)
+              raise AssertionError(name + " no está listo; error=" + str(last_error))
+
+          api = "http://127.0.0.1:8000"
+          prom = "http://127.0.0.1:9090"
+          grafana = "http://127.0.0.1:3000"
+
+          eventually("API /health", lambda: json.loads(get(api + "/health")).get("status") == "ok")
+          eventually("API /ping", lambda: json.loads(get(api + "/api/v1/ping")).get("message") == "pong")
+          eventually("Prometheus", lambda: get(prom + "/-/ready") == "Prometheus Server is Ready.\n" or "Ready" in get(prom + "/-/ready"))
+
+          def scrape_ok():
+              query = urllib.parse.urlencode({"query": 'up{job="staffnest-api"}'})
+              body = json.loads(get(prom + "/api/v1/query?" + query))
+              return any(
+                  item["value"][1] == "1"
+                  for item in body["data"]["result"]
+              )
+          eventually("Scrape Prometheus api:9000", scrape_ok)
+
+          eventually("Grafana /api/health", lambda: json.loads(get(grafana + "/api/health")).get("database") == "ok")
+          eventually(
+              "Datasource Grafana",
+              lambda: json.loads(get(grafana + "/api/datasources/uid/staffnest-prometheus", auth=True)).get("type") == "prometheus",
+          )
+          eventually(
+              "Dashboard aprovisionado",
+              lambda: json.loads(get(grafana + "/api/dashboards/uid/staffnest-api-overview", auth=True))["dashboard"]["uid"] == "staffnest-api-overview",
+          )
+          PY
+
+      - name: Diagnóstico en caso de error
+        if: failure()
+        run: |
+          docker compose -f compose.yaml -f compose.monitoring.yaml ps
+          docker compose -f compose.yaml -f compose.monitoring.yaml logs --tail=100 api prometheus grafana
+
+      - name: Apagar contenedores temporales
+        if: always()
+        run: docker compose -f compose.yaml -f compose.monitoring.yaml down --remove-orphans

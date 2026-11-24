@@ -16,6 +16,7 @@ services:
       POSTGRES_USER: staffnest
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}"
       JWT_SECRET: "${JWT_SECRET:-}"
+      ENABLE_PROMETHEUS_METRICS: "${ENABLE_PROMETHEUS_METRICS:-false}"
 
     restart: unless-stopped
 
