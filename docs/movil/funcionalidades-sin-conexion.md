@@ -2,7 +2,7 @@
 
 El modo sin conexión permite consultar la última descarga autorizada, registrar entradas y salidas provisionales y crear una bitácora. Cada cuenta tiene su propia base local. Las tablas siguientes describen el trabajo previsto para la app Android. **Por implementar** es el estado inicial de seguimiento; la implementación del cliente móvil queda por verificar.
 
-**Roles.** E = Empleado · R = Responsable · C = Coordinador (rol `asistente` en SQLite) · P = Presidente. Presidencia participa únicamente en las funciones comunes. Las consultas y operaciones del coordinador se limitan a su estancia y a los permisos efectivos descargados en `permiso_local`.
+**Roles.** E = Empleado · R = Responsable · A = Asistente (Coordinador en la app, rol `asistente` en SQLite) · P = Presidente. Presidencia participa únicamente en las funciones comunes. Las consultas y operaciones del coordinador se limitan a su estancia y a los permisos efectivos descargados en `permiso_local`.
 
 [Esquema SQLite](../database/staffnest_movil.sql) · [Lista de endpoints y permisos](../api/lista-de-endpoints-y-permisos.md)
 
@@ -10,7 +10,7 @@ El modo sin conexión permite consultar la última descarga autorizada, registra
 
 | Función | Rol y alcance | Datos y criterio de aceptación | Estado |
 |---|---|---|---|
-| Acceder con sesión previa | E, R, C y P, en su propia cuenta | Al abrir o reanudar la app, el gestor de sesión de Android comprueba la credencial local, la cuenta de `contexto_local.usuario_id` y la vigencia de la sesión. El primer inicio de sesión requiere conexión. Una sesión vencida, cerrada o con revocación conocida bloquea el acceso a los datos y operaciones. Una revocación remota durante la desconexión se detecta al volver a contactar al backend. | Por implementar |
+| Acceder con sesión previa | E, R, A y P, en su propia cuenta | Al abrir o reanudar la app, el gestor de sesión de Android comprueba la credencial local, la cuenta de `contexto_local.usuario_id` y la vigencia de la sesión. El primer inicio de sesión requiere conexión. Una sesión vencida, cerrada o con revocación conocida bloquea el acceso a los datos y operaciones. Una revocación remota durante la desconexión se detecta al volver a contactar al backend. | Por implementar |
 | Mostrar conexión y última actualización | Todos | Mostrar el estado de conexión del dispositivo y la fecha de la última descarga confirmada (`contexto_local.ultima_actualizacion_en`). Si la fecha es nula, indicar que aún no hay una descarga confirmada. | Por implementar |
 | Consultar el estado de los registros propios | Todos los perfiles que hayan generado operaciones | Listar las marcas de `marca_provisional.registrado_por_id` y las bitácoras de `bitacora.creado_por_id` correspondientes a la cuenta activa. Mostrar `estado_sync` y, cuando haya rechazo, `motivo_rechazo`. | Por implementar |
 
@@ -27,11 +27,11 @@ El modo sin conexión permite consultar la última descarga autorizada, registra
 
 | Función | Rol y alcance | Datos y criterio de aceptación | Estado |
 |---|---|---|---|
-| Consultar la estancia | R y C, propia | Mostrar el nombre, la dirección y el estado de la estancia descargada en `estancia`. | Por implementar |
-| Consultar salas y plantilla de empleados | R · C con `sala.ver` para salas y `personal.ver` para empleados, en su propia estancia. | Mostrar las salas y los empleados descargados mediante `sala.estancia_id`, `usuario.estancia_id` y `usuario.sala_id`. Un empleado sin sala sigue visible en la plantilla. Mostrar la asignación de la última descarga sin recalcular cobertura ni disponibilidad. | Por implementar |
-| Consultar turnos y asistencias del personal | R · C con `asistencia.ver`, en su propia estancia. | Mostrar los horarios programados y las marcas confirmadas de `asistencia`, identificando al empleado mediante `usuario_id`. La descarga debe cubrir al menos los turnos asignados del día actual. | Por implementar |
-| Registrar manualmente una entrada o salida | R · C con `asistencia.registrar`, para empleados de su estancia. | Seleccionar la asistencia descargada del empleado y guardar una `marca_provisional` con modalidad `manual`. La asistencia identifica al empleado; `registrado_por_id` identifica a quien captura la marca. Al sincronizar, enviar la marca mediante `PATCH /asistencias/{id}` con el permiso `asistencia.registrar` del coordinador. | Por implementar |
-| Crear la bitácora de una asistencia | R · C con `bitacora.crear`, ambos sobre su propia asistencia | Guardar en `bitacora` el autor, la asistencia, la fecha, el título (hasta 150 caracteres) y el contenido. Admitir como máximo una bitácora por asistencia. | Por implementar |
+| Consultar la estancia | R y A, propia | Mostrar el nombre, la dirección y el estado de la estancia descargada en `estancia`. | Por implementar |
+| Consultar salas y plantilla de empleados | R · A con `sala.ver` para salas y `personal.ver` para empleados, en su propia estancia. | Mostrar las salas y los empleados descargados mediante `sala.estancia_id`, `usuario.estancia_id` y `usuario.sala_id`. Un empleado sin sala sigue visible en la plantilla. Mostrar la asignación de la última descarga sin recalcular cobertura ni disponibilidad. | Por implementar |
+| Consultar turnos y asistencias del personal | R · A con `asistencia.ver`, en su propia estancia. | Mostrar los horarios programados y las marcas confirmadas de `asistencia`, identificando al empleado mediante `usuario_id`. La descarga debe cubrir al menos los turnos asignados del día actual. | Por implementar |
+| Registrar manualmente una entrada o salida | R · A con `asistencia.registrar`, para empleados de su estancia. | Seleccionar la asistencia descargada del empleado y guardar una `marca_provisional` con modalidad `manual`. La asistencia identifica al empleado; `registrado_por_id` identifica a quien captura la marca. Al sincronizar, enviar la marca mediante `PATCH /asistencias/{id}` con el permiso `asistencia.registrar` del coordinador. | Por implementar |
+| Crear la bitácora de una asistencia | R · A con `bitacora.crear`, ambos sobre su propia asistencia | Guardar en `bitacora` el autor, la asistencia, la fecha, el título (hasta 150 caracteres) y el contenido. Admitir como máximo una bitácora por asistencia. | Por implementar |
 
 La app consulta las claves efectivamente concedidas al coordinador en `permiso_local`. La lectura de turnos y asistencias requiere `asistencia.ver`; la captura manual requiere `asistencia.registrar`. Estas concesiones son independientes. La selección del turno usa la información previamente descargada que el coordinador está autorizado a consultar. `asistencia.crear` autoriza la programación de turnos.
 
@@ -39,7 +39,7 @@ La app consulta las claves efectivamente concedidas al coordinador en `permiso_l
 
 | Función | Cuándo aplica | Datos y criterio de aceptación | Estado |
 |---|---|---|---|
-| Conservar una operación pendiente | Al guardar una marca o bitácora | Generar una sola vez el UUID de `id` y persistir la fila con `estado_sync = 'pendiente'`. La operación debe sobrevivir al cierre de la app y al reinicio. Las marcas provisionales se guardan por separado de `asistencia.entrada` y `asistencia.salida`. Para C, la operación requiere `asistencia.registrar` para marcas manuales o `bitacora.crear` para bitácoras. | Por implementar |
+| Conservar una operación pendiente | Al guardar una marca o bitácora | Generar una sola vez el UUID de `id` y persistir la fila con `estado_sync = 'pendiente'`. La operación debe sobrevivir al cierre de la app y al reinicio. Las marcas provisionales se guardan por separado de `asistencia.entrada` y `asistencia.salida`. Para A, la operación requiere `asistencia.registrar` para marcas manuales o `bitacora.crear` para bitácoras. | Por implementar |
 | Reintentar la sincronización | Al recuperar comunicación con el backend y validar la sesión | Enviar automáticamente las operaciones pendientes de esa cuenta con su UUID original. Un error de red conserva la fila como pendiente. Para un turno con ambas marcas pendientes, enviar la entrada antes que la salida. El backend debe reconocer el UUID en los reintentos para evitar duplicados. El backend revalida `asistencia.registrar` o `bitacora.crear` para las operaciones del coordinador. | Por implementar |
 | Aplicar el resultado del servidor | Al recibir una respuesta definitiva | Tras la confirmación, guardar los valores devueltos y cambiar el estado a `sincronizado` en la misma transacción local. Ante un rechazo de la operación, conservarla como `rechazado` con su motivo para revisión. Si la sesión perdió validez, bloquear el acceso y conservar las operaciones pendientes de esa cuenta. | Por implementar |
 
