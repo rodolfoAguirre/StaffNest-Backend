@@ -76,6 +76,7 @@ Los roles y las concesiones se consultan en la base de datos en cada operación.
 | Operación | `presidente` | `responsable` | `asistente` | `empleado` |
 | --- | --- | --- | --- | --- |
 | Consultar la propia sesión y cerrarla | Sí | Sí | Sí | Sí |
+| Editar nombre, apellido y correo propios | Sí | Sí | Sí | Sí |
 | Listar y consultar usuarios | Todas las estancias | Su estancia | Denegado | Denegado |
 | Crear empleados | Denegado | Su estancia | Su estancia, con `usuario.crear` | Denegado |
 | Crear asistentes | Denegado | Su estancia | Denegado | Denegado |
@@ -163,6 +164,7 @@ Cada elemento del catálogo y de las concesiones contiene `clave` y `descripcion
 | GET | `/api/v1/usuarios` | Presidente o responsable | `200`, `UsuarioLectura[]`. |
 | GET | `/api/v1/usuarios/{usuario_id}` | Presidente o responsable | `200`, `UsuarioLectura`. |
 | POST | `/api/v1/usuarios` | Responsable o asistente autorizado | `201` en alta, `200` en reingreso, `AltaRespuesta`. |
+| PATCH | `/api/v1/usuarios/me` | Cualquier rol, sobre sí mismo | `200`, `UsuarioLectura`. |
 | PATCH | `/api/v1/usuarios/{usuario_id}` | Responsable | `200`, `UsuarioLectura`. |
 | PATCH | `/api/v1/usuarios/{usuario_id}/turno-default` | Responsable sobre sí mismo | `200`, `UsuarioLectura`. |
 | POST | `/api/v1/usuarios/{usuario_id}/baja` | Responsable | `204`. |
@@ -383,6 +385,22 @@ Respuesta `201 Created` para un usuario nuevo, con `Cache-Control: no-store`:
 | `409` | `El correo ya está registrado`. El correo es único en toda la base y el registro existente no cumple las condiciones de reingreso. |
 | `422` | Campos faltantes, adicionales o inválidos. |
 | `503` | Saturación del cálculo de contraseñas. Devuelve `Retry-After: 5`. |
+
+### PATCH /api/v1/usuarios/me
+
+Edita el perfil del usuario identificado por la sesión. Disponible para empleado, asistente, responsable y presidente con sesión válida, incluso sin estancia asignada. No requiere permisos delegados.
+
+| Campo | Puede omitirse | Puede ser `null` | Validación |
+| --- | --- | --- | --- |
+| `nombre` | Sí | No | De 1 a 150 caracteres después de recortar espacios exteriores. |
+| `apellido` | Sí | No | De 1 a 150 caracteres después de recortar espacios exteriores. |
+| `correo` | Sí | No | Máximo 254 caracteres y el mismo patrón de formato que en el alta. Se recortan espacios y se convierte a minúsculas. |
+
+Debe enviarse al menos un campo. No admite campos adicionales, incluido `usuario_id`. El identificador del usuario se obtiene exclusivamente de la sesión.
+
+Devuelve `200 OK` con `UsuarioLectura`; conservar los valores existentes también devuelve `200`. Un correo registrado por otra cuenta devuelve `409` con `El correo ya está registrado`, incluso ante una colisión concurrente. La petición se revierte completa si hay conflicto. Los datos inválidos devuelven `422` y una sesión inválida devuelve `401`.
+
+El cambio de correo es inmediato, sin verificación adicional. Conserva las sesiones existentes; los siguientes inicios de sesión utilizan el correo nuevo. La auditoría guarda los valores anteriores y nuevos y el correo del actor anterior a la modificación.
 
 ### PATCH /api/v1/usuarios/{usuario_id}
 

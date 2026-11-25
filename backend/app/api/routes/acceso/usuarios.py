@@ -4,9 +4,10 @@ from datetime import UTC, datetime
 from secrets import token_urlsafe
 
 from fastapi import APIRouter, HTTPException, Query, Response
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import Select, select, delete, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 
 from app.dependencias import Db, UsuarioActual, ESTATUS_PERMITIDOS
 from app.models.usuario import EstatusUsuario, Rol, Usuario
@@ -33,7 +34,14 @@ class PerfilEdicion(BaseModel):
 
     nombre: str | None = Field(default=None, min_length=1, max_length=150)
     apellido: str | None = Field(default=None, min_length=1, max_length=150)
-    correo: str | None = Field(default=None, min_length=5, max_length=320)
+    correo: str | None = Field(
+        default=None, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$"
+    )
+
+    @field_validator("correo", mode="before")
+    @classmethod
+    def normalizar_correo(cls, valor):
+        return valor.strip().lower() if isinstance(valor, str) else valor
 
     @model_validator(mode="after")
     def validar_edicion(self):
@@ -113,24 +121,6 @@ class UsuarioTraslado(BaseModel):
     estancia_destino_id: int = Field(gt=0)
 
 
-class PerfilPropioEdicion(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    nombre: str | None = Field(default=None, min_length=1, max_length=150)
-    apellido: str | None = Field(default=None, min_length=1, max_length=150)
-
-    @model_validator(mode="after")
-    def validar_edicion(self):
-        if not self.model_fields_set:
-            raise ValueError("Envía al menos un campo para editar")
-
-        for campo in self.model_fields_set:
-            if getattr(self, campo) is None:
-                raise ValueError(f"{campo} no admite null")
-
-        return self
-
-
 def consulta_usuarios_permitidos(actor: Usuario) -> Select[tuple[Usuario]]:
     consulta = select(Usuario)
 
@@ -167,6 +157,7 @@ def validar_asignaciones(db: Db, estancia_id: int, cambios: dict) -> None:
 def guardar_edicion(
     db: Db, actor: Usuario, objetivo: Usuario, cambios: dict
 ) -> UsuarioLectura:
+    actor_identificador = actor.correo
     anteriores = {}
     nuevos = {}
 
@@ -181,7 +172,7 @@ def guardar_edicion(
         db.add(
             Auditoria(
                 actor_usuario_id=actor.id,
-                actor_identificador=actor.correo,
+                actor_identificador=actor_identificador,
                 operacion=OperacionAuditoria.update,
                 tabla="usuario",
                 clave_registro={"id": objetivo.id},
@@ -353,7 +344,16 @@ def editar_perfil(
 
     cambios = datos.model_dump(exclude_unset=True)
 
-    return guardar_edicion(db, actor, actor, cambios)
+    try:
+        return guardar_edicion(db, actor, actor, cambios)
+    except IntegrityError as exc:
+        db.rollback()
+        codigo = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+        restriccion = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+        if codigo == "23505" and restriccion == "usuario_correo_key":
+            raise HTTPException(409, "El correo ya está registrado") from exc
+        raise
+
 
 @router.get("", response_model=list[UsuarioLectura])
 def listar_usuarios(
@@ -380,20 +380,6 @@ def obtener_usuario(usuario_id: int, usuario: UsuarioActual, db: Db):
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
 
     return encontrado
-
-
-@router.patch("/me", response_model=UsuarioLectura)
-def editar_perfil_propio(
-    datos: PerfilPropioEdicion,
-    usuario: UsuarioActual,
-    db: Db,
-) -> UsuarioLectura:
-    actor = actor_para_escritura(db, usuario.id)
-    if actor.rol != Rol.empleado:
-        raise HTTPException(403, "Solo un empleado puede editar su propio perfil")
-
-    cambios = datos.model_dump(exclude_unset=True)
-    return guardar_edicion(db, actor, actor, cambios)
 
 
 @router.patch("/{usuario_id}", response_model=UsuarioLectura)
