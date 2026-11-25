@@ -36,3 +36,6 @@ api_router.include_router(ausencias_router)
 
 api_router.include_router(marcas_router)
 
+@api_router.get("/api/v1/ping", tags=["Pruebas"])
+def ping() -> dict[str, str]:
+    return {"message": "pong"}
