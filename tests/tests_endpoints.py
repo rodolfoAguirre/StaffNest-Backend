@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from datetime import date, datetime, timedelta
 
 
 @pytest.fixture(scope="module")
@@ -207,6 +208,7 @@ def test_ciclo_alta_edicion_traslado_reingreso_baja(api, sesion_dummy):
         ("responsable.norte", 6, {}, 422),
         ("responsable.norte", 7, {"nombre": "Erik"}, 404),
         ("asistente.norte", 6, {"nombre": "Elena"}, 403),
+        # ("asistente.norte", 6, {"sala_id": None}, 403), # Para prueba de endpoint de roles de usuario
         ("responsable.norte", 10, {"nombre": "Bruno"}, 409),  # baja
         ("responsable.sur", 11, {"nombre": "Tania"}, 409),   # transferido
     ],
@@ -556,3 +558,188 @@ def test_personal_estancia_filtros(api, sesion_dummy):
     esperar(api.get(ruta, headers=headers, params={
         "referencia": "2026-11-24T12:00:00",
     }), 422)
+
+
+TURNOS = "/api/v1/turno-templates"
+
+
+def test_turno_templates_acceso(api, sesion_dummy):
+    esperar(api.get(TURNOS), 401)
+    for alias in ("empleado.norte", "presidente"):
+        esperar(api.get(TURNOS, headers=sesion_dummy(alias)), 403)
+
+
+def test_turno_templates_ciclo(api, sesion_dummy):
+    norte = sesion_dummy("responsable.norte")
+    sur = sesion_dummy("responsable.sur")
+    usuario = esperar(api.get("/api/v1/sesiones/actual", headers=norte), 200).json()
+    perfil = f"/api/v1/usuarios/{usuario['id']}"
+    ruta_default = f"{perfil}/turno-default"
+    default_anterior = esperar(api.get(perfil, headers=norte), 200).json()[
+        "turno_template_id"
+    ]
+
+    datos = {
+        "nombre": f"Nocturno {uuid4().hex[:8]}",
+        "hora_inicio": "22:00:00",
+        "hora_fin": "06:00:00",
+        "tolerancia_inicio": 5,
+        "tolerancia_fin": 10,
+    }
+    esperar(api.post(TURNOS, headers=norte, json={**datos, "hora_fin": "22:00:00"}), 422)
+    esperar(api.post(TURNOS, headers=norte, json={**datos, "tolerancia_inicio": -1}), 422)
+
+    creada = esperar(api.post(TURNOS, headers=norte, json=datos), 201).json()
+    turno_id = creada["id"]
+    ruta = f"{TURNOS}/{turno_id}"
+    eliminada = False
+    default_asignado = False
+    try:
+        assert creada["estancia_id"] == usuario["estancia_id"]
+        propias = esperar(api.get(TURNOS, headers=norte), 200).json()
+        ajenas = esperar(api.get(TURNOS, headers=sur), 200).json()
+        assert turno_id in {t["id"] for t in propias}
+        assert turno_id not in {t["id"] for t in ajenas}
+
+        esperar(api.patch(ruta, headers=sur, json={"nombre": "Cambio"}), 404)
+        esperar(api.delete(ruta, headers=sur), 404)
+        esperar(api.patch(ruta, headers=norte, json={"estancia_id": 5}), 422)
+        esperar(api.patch(ruta, headers=norte, json={"hora_inicio": "06:00:00"}), 422)
+
+        editada = esperar(api.patch(ruta, headers=norte, json={
+            "tolerancia_inicio": 0,
+        }), 200).json()
+        assert editada["tolerancia_inicio"] == 0
+        assert editada["hora_fin"] == creada["hora_fin"]
+
+        esperar(api.patch(ruta_default, headers=norte, json={
+            "turno_template_id": turno_id,
+        }), 200)
+        default_asignado = True
+
+        esperar(api.delete(ruta, headers=norte), 204)
+        eliminada = True
+        assert esperar(api.get(perfil, headers=norte), 200).json()["turno_template_id"] is None
+        esperar(api.delete(ruta, headers=norte), 404)
+    finally:
+        if default_asignado:
+            esperar(api.patch(ruta_default, headers=norte, json={
+                "turno_template_id": default_anterior,
+            }), 200)
+        if not eliminada:
+            esperar(api.delete(ruta, headers=norte), 204)
+
+
+
+ASISTENCIAS = "/api/v1/asistencias"
+
+
+def test_asistencias_permisos(api, sesion_dummy):
+    esperar(api.get(ASISTENCIAS), 401)
+    esperar(api.get(ASISTENCIAS, headers=sesion_dummy("asistente.norte")), 403)
+
+    empleado = sesion_dummy("empleado.norte")
+    esperar(api.post(f"{ASISTENCIAS}/rapida", headers=empleado, json={
+        "usuario_id": 6,
+    }), 403)
+    filas = esperar(api.get(ASISTENCIAS, headers=empleado), 200).json()
+    assert all(fila["usuario_id"] == 6 for fila in filas)
+
+
+def test_asistencias_programacion_y_alcance(api, sesion_dummy):
+    norte = sesion_dummy("responsable.norte")
+    sur = sesion_dummy("responsable.sur")
+    presidencia = sesion_dummy("presidente")
+    datos = datos_alta("empleado")
+    alta = esperar(api.post(USUARIOS, headers=norte, json=datos), 201).json()
+    usuario_id = alta["usuario"]["id"]
+    ruta_usuario = f"{USUARIOS}/{usuario_id}"
+
+    try:
+        empleado = iniciar_sesion(api, datos["correo"], alta["password_inicial"])
+        fecha = date.today() + timedelta(days=7)
+        manual = {
+            "nombre": "Nocturno de prueba",
+            "hora_inicio": "22:00:00",
+            "hora_fin": "06:00:00",
+            "tolerancia_inicio": 5,
+            "tolerancia_fin": 10,
+        }
+        cuerpo = {
+            "usuario_id": usuario_id,
+            "fecha": fecha.isoformat(),
+            "turno_manual": manual,
+        }
+
+        # El empleado temporal todavía no tiene turno por defecto.
+        esperar(api.post(f"{ASISTENCIAS}/rapida", headers=norte,
+                         json={"usuario_id": usuario_id}), 409)
+        esperar(api.post(ASISTENCIAS, headers=sur, json=cuerpo), 404)
+        creada = esperar(api.post(ASISTENCIAS, headers=norte, json=cuerpo), 201).json()
+        ruta = f"{ASISTENCIAS}/{creada['id']}"
+
+        assert creada["entrada"] is None
+        assert creada["salida"] is None
+        assert creada["estatus_entrada"] is None
+        assert creada["turno_template_id"] is None
+        inicio = datetime.fromisoformat(creada["inicio_programado"])
+        fin = datetime.fromisoformat(creada["fin_programado"])
+        assert inicio.utcoffset() == timedelta(0)
+        assert fin - inicio == timedelta(hours=8)
+
+        esperar(api.post(ASISTENCIAS, headers=norte, json=cuerpo), 409)
+        esperar(api.get(ruta, headers=sur), 404)
+        esperar(api.get(ruta, headers=sesion_dummy("empleado.norte")), 404)
+        for headers in (empleado, norte, presidencia):
+            detalle = esperar(api.get(ruta, headers=headers), 200).json()
+            assert detalle["id"] == creada["id"]
+
+        filas = esperar(api.get(ASISTENCIAS, headers=empleado), 200).json()
+        assert {fila["id"] for fila in filas} == {creada["id"]}
+
+        # El segundo turno empieza justo cuando termina el nocturno.
+        contiguo = {
+            **cuerpo,
+            "fecha": (fecha + timedelta(days=1)).isoformat(),
+            "turno_manual": {**manual, "hora_inicio": "06:00:00", "hora_fin": "10:00:00"},
+        }
+        esperar(api.post(ASISTENCIAS, headers=norte, json=contiguo), 201)
+    finally:
+        esperar(api.post(f"{ruta_usuario}/baja", headers=norte, json={
+            "causa": "Fin de prueba de programación",
+        }), 204)
+
+
+def test_asistente_edita_perfil_por_rol(api, sesion_dummy):
+    norte = sesion_dummy("responsable.norte")
+    asistente = sesion_dummy("asistente.norte")
+
+    alta = esperar(
+        api.post(USUARIOS, headers=norte, json=datos_alta("empleado")), 201
+    ).json()
+    ruta = f"{USUARIOS}/{alta['usuario']['id']}"
+
+    try:
+        cambio = {"nombre": "Andrea", "apellido": "Editado"}
+        esperar(api.patch(ruta, headers=asistente, json=cambio), 200)
+
+        # Una petición con un campo prohibido se rechaza completa.
+        esperar(api.patch(ruta, headers=asistente, json={
+            "nombre": "Cambio rechazado", "sala_id": None,
+        }), 403)
+
+        perfil = esperar(api.get(ruta, headers=norte), 200).json()
+        assert perfil["nombre"] == "Andrea"
+        assert perfil["apellido"] == "Editado"
+
+        # 7 es empleado de Sur y 5 es la propia asistente de Norte.
+        for objetivo_id in (7, 5):
+            esperar(api.patch(f"{USUARIOS}/{objetivo_id}",
+                              headers=asistente, json=cambio), 404)
+
+        esperar(api.patch(ruta, headers=asistente, json={
+            "correo": "otro@staffnest.test",
+        }), 422)
+    finally:
+        esperar(api.post(f"{ruta}/baja", headers=norte,
+                         json={"causa": "Fin de prueba de edición"}), 204)

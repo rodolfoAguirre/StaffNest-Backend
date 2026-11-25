@@ -173,16 +173,18 @@ def actor_para_escritura(db: Db, actor_id: int) -> Usuario:
     return actor
 
 
-def personal_administrable(db: Db, actor: Usuario, usuario_id: int) -> Usuario:
-    if actor.rol != Rol.responsable:
-        raise HTTPException(403, "Se requiere el rol de responsable")
-
+def buscar_personal_para_escritura(
+    db: Db,
+    actor: Usuario,
+    usuario_id: int,
+    roles: tuple[Rol, ...],
+) -> Usuario:
     objetivo = db.scalar(
         select(Usuario)
         .where(
             Usuario.id == usuario_id,
             Usuario.estancia_id == actor.estancia_id,
-            Usuario.rol.in_((Rol.empleado, Rol.asistente)),
+            Usuario.rol.in_(roles),
         )
         .with_for_update()
         .execution_options(populate_existing=True)
@@ -192,6 +194,15 @@ def personal_administrable(db: Db, actor: Usuario, usuario_id: int) -> Usuario:
     if objetivo.estatus in (EstatusUsuario.baja, EstatusUsuario.transferido):
         raise HTTPException(409, "El estatus actual impide esta operación")
     return objetivo
+
+
+def personal_administrable(db: Db, actor: Usuario, usuario_id: int) -> Usuario:
+    if actor.rol != Rol.responsable:
+        raise HTTPException(403, "Se requiere el rol de responsable")
+
+    return buscar_personal_para_escritura(
+        db, actor, usuario_id, (Rol.empleado, Rol.asistente)
+    )
 
 
 def auditar_movimiento(
@@ -321,10 +332,18 @@ def editar_usuario(
     db: Db,
 ) -> UsuarioLectura:
     actor = actor_para_escritura(db, usuario.id)
-    objetivo = personal_administrable(db, actor, usuario_id)
-
     cambios = datos.model_dump(exclude_unset=True)
-    validar_asignaciones(db, actor.estancia_id, cambios)
+
+    if actor.rol == Rol.asistente:
+        if cambios.keys() - {"nombre", "apellido"}:
+            raise HTTPException(403, "Solo puedes editar nombre y apellido")
+
+        objetivo = buscar_personal_para_escritura(
+            db, actor, usuario_id, (Rol.empleado,)
+        )
+    else:
+        objetivo = personal_administrable(db, actor, usuario_id)
+        validar_asignaciones(db, actor.estancia_id, cambios)
 
     return guardar_edicion(db, actor, objetivo, cambios)
 
