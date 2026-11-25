@@ -76,11 +76,11 @@ CREATE TABLE marca_provisional (
     asistencia_id INTEGER NOT NULL REFERENCES asistencia(id),
     registrado_por_id INTEGER NOT NULL REFERENCES usuario(id),
     tipo TEXT NOT NULL CHECK (tipo IN ('entrada', 'salida')),
-    modalidad TEXT NOT NULL CHECK (modalidad IN ('personal_gps', 'manual')),
+    -- Instante UTC en ISO 8601 con milisegundos, p. ej. 2026-11-25T08:30:00.000Z.
     ocurrido_en TEXT NOT NULL,
+    -- pendiente: por enviar o reintentar; sincronizado: aceptado; rechazado: rechazo definitivo.
     estado_sync TEXT NOT NULL DEFAULT 'pendiente'
-        CHECK (estado_sync IN ('pendiente', 'sincronizado', 'rechazado')),
-    motivo_rechazo TEXT
+        CHECK (estado_sync IN ('pendiente', 'sincronizado', 'rechazado'))
 );
 
 CREATE TABLE bitacora (
