@@ -70,9 +70,9 @@ CREATE TABLE asistencia (
 CREATE INDEX ix_asistencia_usuario_inicio ON asistencia (usuario_id, inicio_programado);
 CREATE INDEX ix_asistencia_estancia_inicio ON asistencia (estancia_id, inicio_programado);
 
--- Cada entrada o salida conserva el mismo UUID durante sus reintentos.
+-- Identificador local de cada marca pendiente.
 CREATE TABLE marca_provisional (
-    id TEXT PRIMARY KEY NOT NULL,
+    id INTEGER PRIMARY KEY,
     asistencia_id INTEGER NOT NULL REFERENCES asistencia(id),
     registrado_por_id INTEGER NOT NULL REFERENCES usuario(id),
     tipo TEXT NOT NULL CHECK (tipo IN ('entrada', 'salida')),
