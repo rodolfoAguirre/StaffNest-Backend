@@ -49,9 +49,9 @@ Estado según los [routers registrados en el backend](https://github.com/rodolfo
 | `POST /turno-templates` | Crea una plantilla de turno. | R · A con `turno_template.crear`. | Pendiente |
 | `PATCH /turno-templates/{id}` | Edita una plantilla de turno. | R · A con `turno_template.editar`. | Pendiente |
 | `DELETE /turno-templates/{id}` | Elimina una plantilla de turno. | R · A con `turno_template.eliminar`, según P13. | Pendiente |
-| `GET /asistencias` · `GET /asistencias/{id}` | Consulta turnos programados, marcas y estatus. | E para las propias · R para su estancia según la lista consolidada · P global. Para A, el catálogo solo define `asistencia.crear`. | Pendiente |
+| `GET /asistencias` · `GET /asistencias/{id}` | Consulta turnos programados, marcas y estatus. | E para las propias · R para su estancia · A con `asistencia.ver` para su estancia · P global. | Pendiente |
 | `POST /asistencias` · `POST /asistencias/rapida` | Programa un turno individual o el turno por defecto del empleado para hoy. | R · A con `asistencia.crear`. | Pendiente |
-| `PATCH /asistencias/{id}` | Reprograma una asistencia o corrige marcas. | R de la estancia, según P19. | Pendiente |
+| `PATCH /asistencias/{id}` | Reprograma una asistencia, registra entradas y salidas manuales o corrige marcas. | R de la estancia, según P19 · A con `asistencia.registrar`, para registrar entradas y salidas de empleados de su estancia. La reprogramación y corrección de marcas existentes corresponden a R. | Pendiente |
 | `DELETE /asistencias/{id}` | Elimina una asistencia futura que cumpla las condiciones de P19. | R de la estancia. | Pendiente |
 | `POST /asistencias/{id}/entrada` · `POST /asistencias/{id}/salida` | Registra entrada o salida con código y validación de proximidad. | E, exclusivamente sobre su propia asistencia. | Pendiente |
 | `GET /estancias/{id}/codigo-asistencia` | Obtiene el código vigente de cinco minutos. | R · A con `codigo_asistencia.ver`, exclusivamente en su estancia. | Pendiente |
@@ -114,6 +114,8 @@ Estado según los [routers registrados en el backend](https://github.com/rodolfo
 | Clave | Descripción |
 |---|---|
 | `asistencia.crear` | Programar asistencias |
+| `asistencia.registrar` | Registrar manualmente entradas y salidas de empleados de la estancia mediante `PATCH /asistencias/{id}` |
+| `asistencia.ver` | Consultar turnos asignados y asistencias del personal de la estancia |
 | `bitacora.crear` | Crear una bitácora de una asistencia propia |
 | `bitacora.editar` | Editar una bitácora propia dentro del plazo permitido |
 | `codigo_asistencia.ver` | Consultar el código vigente de asistencia |
