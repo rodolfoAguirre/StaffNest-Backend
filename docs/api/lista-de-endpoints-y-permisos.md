@@ -11,7 +11,7 @@ Estado según los [routers registrados en el backend](https://github.com/rodolfo
 | Método y ruta | Qué hace | Roles permitidos y alcance | Estado |
 |---|---|---|---|
 | `POST /sesiones` | Inicia sesión y emite el JWT. | Público para iniciar sesión. E, R, A y P pueden autenticarse si el estado de su cuenta lo permite. | Implementado |
-| `GET /sesiones/actual` | Consulta la sesión y el perfil propio. | E, R, A y P, sobre su propia sesión. | Implementado |
+| `GET /sesiones/actual` | Consulta la sesión y el perfil propio. Se usa al recuperar conexión para validar la sesión antes de sincronizar. | E, R, A y P, sobre su propia sesión. | Implementado |
 | `DELETE /sesiones/actual` | Cierra la sesión del dispositivo. | E, R, A y P, sobre su propia sesión. | Implementado |
 | `PATCH /usuarios/me` | Edita los datos personales permitidos. | E, sobre su propio perfil. El handler `editar_usuario` exige rol R y limita el objetivo a empleados o asistentes de su estancia. | Pendiente |
 | `POST /cuenta/password` | Cambia la contraseña y revoca las sesiones existentes. | E, R, A y P, sobre su propia cuenta. | Pendiente |
@@ -51,9 +51,9 @@ Estado según los [routers registrados en el backend](https://github.com/rodolfo
 | `DELETE /turno-templates/{id}` | Elimina una plantilla de turno. | R · A con `turno_template.eliminar`, según P13. | Pendiente |
 | `GET /asistencias` · `GET /asistencias/{id}` | Consulta turnos programados, marcas y estatus. | E para las propias · R para su estancia · A con `asistencia.ver` para su estancia · P global. | Pendiente |
 | `POST /asistencias` · `POST /asistencias/rapida` | Programa un turno individual o el turno por defecto del empleado para hoy. | R · A con `asistencia.crear`. | Pendiente |
-| `PATCH /asistencias/{id}` | Reprograma una asistencia, registra entradas y salidas manuales o corrige marcas. | R de la estancia, según P19 · A con `asistencia.registrar`, para registrar entradas y salidas de empleados de su estancia. La reprogramación y corrección de marcas existentes corresponden a R. | Pendiente |
+| `PATCH /asistencias/{id}` | Reprograma una asistencia, registra entradas y salidas manuales o corrige marcas. Al sincronizar, recibe el UUID de operación, `ocurrido_en` y `registrado_por_id`; determina el rol desde la sesión autenticada. Para la misma asistencia y tipo de marca, el registro de R o A autorizado prevalece sobre el de E, independientemente del orden de llegada. | R de la estancia, según P19 · A con `asistencia.registrar`, para registrar entradas y salidas de empleados de su estancia. La reprogramación y corrección de marcas existentes corresponden a R. | Pendiente |
 | `DELETE /asistencias/{id}` | Elimina una asistencia futura que cumpla las condiciones de P19. | R de la estancia. | Pendiente |
-| `POST /asistencias/{id}/entrada` · `POST /asistencias/{id}/salida` | Registra entrada o salida con código y validación de proximidad. | E, exclusivamente sobre su propia asistencia. | Pendiente |
+| `POST /asistencias/{id}/entrada` · `POST /asistencias/{id}/salida` | Registra entrada o salida con código y validación de proximidad. Para marcas offline, recibe UUID, `ocurrido_en` y `registrado_por_id`, valida al autor autenticado y admite el flujo acordado con GPS validado localmente, sin código temporal ni coordenadas persistidas. Respeta la prioridad de las marcas de R o A autorizado. | E, exclusivamente sobre su propia asistencia. | Pendiente |
 | `GET /estancias/{id}/codigo-asistencia` | Obtiene el código vigente de cinco minutos. | R · A con `codigo_asistencia.ver`, exclusivamente en su estancia. | Pendiente |
 | `GET /ausencias` · `GET /ausencias/{id}` | Consulta permisos y vacaciones autorizados. | P global según P25. R para gestión de su estancia como criterio de la lista consolidada. La lectura directa de ausencias propias por E queda por definir. | Pendiente |
 | `POST /ausencias` · `PATCH /ausencias/{id}` · `DELETE /ausencias/{id}` | Registra, modifica o revoca una ausencia administrativa. | R de la estancia, según P20. | Pendiente |
@@ -91,7 +91,7 @@ Estado según los [routers registrados en el backend](https://github.com/rodolfo
 | `POST /incidentes` | Registra un incidente. | R · A con `incidente.crear`. | Pendiente |
 | `GET /incidentes` · `GET /incidentes/{id}` | Lista, filtra o consulta incidentes. | R · A con `incidente.ver`, en su estancia · P global. | Pendiente |
 | `PATCH /incidentes/{id}/estado` | Inicia seguimiento, resuelve o descarta un incidente. | R · A con `incidente.gestionar`. | Pendiente |
-| `POST /bitacoras` | Crea la bitácora de una asistencia del autor. | R · A con `bitacora.crear`, ambos sobre su propia asistencia. | Pendiente |
+| `POST /bitacoras` | Crea la bitácora de una asistencia del autor. Al sincronizar, recibe su UUID, `asistencia_id`, `creado_por_id`, título, contenido y `creado_en`; valida al autor y mantiene una bitácora por asistencia. | R · A con `bitacora.crear`, ambos sobre su propia asistencia. | Pendiente |
 | `GET /bitacoras` · `GET /bitacoras/{id}` | Lista o consulta bitácoras. | P global según P25. Para R está definida la consulta de la bitácora anterior. El alcance del listado general para R y A queda por precisar. | Pendiente |
 | `PATCH /bitacoras/{id}` | Edita una bitácora dentro de la ventana permitida. | R autor · A autor con `bitacora.editar`, según P01. | Pendiente |
 | `GET /estancias/{id}/reporte-relevo` | Consulta la bitácora anterior, los incidentes del turno de origen y las tareas diarias pendientes. | R · A con `reporte_relevo.ver`, en su estancia · P global, según P03. | Pendiente |
@@ -108,6 +108,10 @@ Estado según los [routers registrados en el backend](https://github.com/rodolfo
 | `GET /presidencia/reportes/personal` · `GET /presidencia/reportes/personal.csv` | Consulta o exporta el reporte histórico con los mismos filtros. | P, global. | Pendiente |
 | `GET /usuarios/{id}/historial` | Consulta la trayectoria disponible de un usuario. | P, según P25. | Pendiente |
 | `GET /auditoria` · `GET /auditoria/{id}` | Consulta eventos de auditoría y su detalle. | P, según P22. | Pendiente |
+
+## Requisitos comunes de sincronización
+
+Para las marcas de entrada/salida, `PATCH /asistencias/{id}` y `POST /bitacoras`, revalidar sesión, permisos y alcance de la estancia en cada solicitud. Reutilizar el UUID original para reconocer reintentos sin duplicar operaciones. Conservar la hora original en UTC ISO 8601 con milisegundos (`2026-11-25T08:30:00.000Z`). Devolver la confirmación o el rechazo definitivo y los datos confirmados para actualizar SQLite. Los errores de red conservan la operación local pendiente.
 
 ## Permisos
 
