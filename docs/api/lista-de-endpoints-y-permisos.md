@@ -1,0 +1,174 @@
+# Lista de endpoints y permisos
+
+**Roles.** E = Empleado · R = Responsable · A = Asistente · P = Presidente.
+
+**A con clave** significa que el Responsable debe haberle concedido ese permiso al Asistente. Los permisos son independientes y se limitan a su estancia.
+
+Estado según los [routers registrados en el backend](https://github.com/rodolfoAguirre/StaffNest-Backend/blob/bccf8cb7fb463310c239cc94a040eb956cbc1afe/backend/app/api/router.py). Las rutas se muestran sin el prefijo `/api/v1`. Las rutas implementadas usan los nombres de parámetros declarados en FastAPI. «Pendiente» identifica una operación para la que no se encontró un handler funcionalmente equivalente en esa revisión.
+
+## 1. Sesión, cuenta, usuarios y permisos
+
+Estados:
+Pendiente - Necesita Actualizar - Implementado - Testeado
+
+| Método y ruta | Qué hace | Roles permitidos y alcance | Estado |
+|---|---|---|---|
+| `POST /sesiones` | Inicia sesión y emite el JWT. | Público para iniciar sesión. E, R, A y P pueden autenticarse si el estado de su cuenta lo permite. | Implementado |
+| `GET /sesiones/actual` | Consulta la sesión y el perfil propio. Se usa al recuperar conexión para validar la sesión antes de sincronizar. | E, R, A y P, sobre su propia sesión. | Implementado |
+| `DELETE /sesiones/actual` | Cierra la sesión del dispositivo. | E, R, A y P, sobre su propia sesión. | Implementado |
+| `PATCH /usuarios/me` | Edita los datos personales permitidos. | E, sobre su propio perfil. | Pendiente |
+| `POST /cuenta/password` | Cambia la contraseña y revoca las sesiones existentes. | E, R, A y P, sobre su propia cuenta. | Pendiente |
+| `POST /cuenta/recuperacion` | Solicita la recuperación de contraseña. | Público, con respuesta genérica. | Pendiente |
+| `POST /cuenta/restablecimiento` | Valida el token y establece la nueva contraseña. | Titular con token de recuperación válido, sin sesión previa. | Pendiente |
+| `POST /usuarios` | Da de alta al usuario y muestra una vez su contraseña inicial. | R puede crear empleados y asistentes de su estancia. A con `usuario.crear` puede crear solo empleados de su estancia, según el PDF. | Implementado |
+| `GET /usuarios` · `GET /usuarios/{usuario_id}` | Lista personal o consulta un perfil administrativo. | P, global · R, en su estancia. A con `personal.ver` consulta personal mediante `GET /estancias/{estancia_id}/personal`. | Implementado |
+| `PATCH /usuarios/{usuario_id}` | Edita datos administrativos. | R, sobre empleados y asistentes de su estancia. | Implementado |
+| `POST /usuarios/{usuario_id}/baja` | Registra la baja y revoca el acceso. | R, sobre empleados y asistentes de su estancia. | Implementado |
+| `POST /usuarios/{usuario_id}/traslado` | Traslada al usuario a otra estancia. | R de la estancia de origen, sobre empleados y asistentes. | Implementado |
+| `PATCH /usuarios/{usuario_id}/turno-default` | Cambia el turno por defecto del Responsable. | R, solo sobre sí mismo, según P11. | Implementado |
+| `GET /permisos` | Consulta el catálogo de permisos delegables. | R y P según P18. Para A, P18 especifica la consulta de sus propias concesiones. | Implementado |
+| `GET /usuarios/{usuario_id}/permisos` | Consulta los permisos concedidos a un asistente. | R para asistentes de su estancia · A para sus propios permisos · P en lectura. | Implementado |
+| `PUT /usuarios/{usuario_id}/permisos/{clave}` · `DELETE /usuarios/{usuario_id}/permisos/{clave}` | Concede o retira un permiso. | R, exclusivamente sobre asistentes de su estancia. | Implementado |
+
+## 2. Estancias, salas y catálogos
+
+| Método y ruta | Qué hace | Roles permitidos y alcance | Estado |
+|---|---|---|---|
+| `GET /estancias` | Lista estancias. | P, listado global. | Implementado |
+| `GET /estancias/{estancia_id}` | Consulta el nombre y la dirección de una estancia. | E, R y A para su propia estancia · P para cualquier estancia. | Implementado |
+| `GET /estancias/{estancia_id}/personal` | Consulta personal, disponibilidad y asignaciones para un turno. | R · A con `personal.ver`, en su estancia · P global, según P02. | Implementado |
+| `GET /estancias/{estancia_id}/autoridades` | Lista responsables y asistentes. | E, en su estancia, según R10. | Implementado |
+| `GET /estancias/{estancia_id}/salas` | Lista las salas de la estancia. | E y R en su estancia · A con `sala.ver` en su estancia · P en cualquier estancia. | Implementado |
+| `POST /estancias/{estancia_id}/salas` | Crea una sala. | R · A con `sala.crear`. | Implementado |
+| `PATCH /salas/{sala_id}` | Edita una sala. | R · A con `sala.editar`. | Implementado |
+| `DELETE /salas/{sala_id}` | Elimina una sala conforme a las reglas de referencias. | R · A con `sala.eliminar`. | Implementado |
+| `GET /catalogos/tipos-personal` · `GET /catalogos/tipos-solicitud` · `GET /catalogos/tipos-incidente` | Consulta los catálogos para formularios y filtros. | E, R, A y P autenticados, según P23. | Implementado |
+
+## 3. Turnos, asistencias y ausencias
+
+| Método y ruta | Qué hace | Roles permitidos y alcance | Estado |
+|---|---|---|---|
+| `GET /turno-templates` | Lista plantillas de turno con horarios y tolerancias. | R · A con `turno_template.ver`. | Pendiente |
+| `POST /turno-templates` | Crea una plantilla de turno. | R · A con `turno_template.crear`. | Pendiente |
+| `PATCH /turno-templates/{id}` | Edita una plantilla de turno. | R · A con `turno_template.editar`. | Pendiente |
+| `DELETE /turno-templates/{id}` | Elimina una plantilla de turno. | R · A con `turno_template.eliminar`, según P13. | Pendiente |
+| `GET /asistencias` · `GET /asistencias/{id}` | Consulta turnos programados, marcas y estatus. | E para las propias · R para su estancia · A con `asistencia.ver` para su estancia · P global. | Pendiente |
+| `POST /asistencias` · `POST /asistencias/rapida` | Programa un turno individual o el turno por defecto del empleado para hoy. | R · A con `asistencia.crear`. | Pendiente |
+| `PATCH /asistencias/{id}` | Reprograma una asistencia, registra entradas y salidas manuales o corrige marcas. Al sincronizar, recibe `ocurrido_en` y `registrado_por_id`; determina el rol desde la sesión autenticada. Para la misma asistencia y tipo de marca, el registro de R o A autorizado prevalece sobre el de E, independientemente del orden de llegada. | R de la estancia, según P19 · A con `asistencia.registrar`, para registrar entradas y salidas de empleados de su estancia. La reprogramación y corrección de marcas existentes corresponden a R. | Pendiente |
+| `DELETE /asistencias/{id}` | Elimina una asistencia futura que cumpla las condiciones de P19. | R de la estancia. | Pendiente |
+| `POST /asistencias/{id}/entrada` · `POST /asistencias/{id}/salida` | Registra entrada o salida con código y validación de proximidad. Para marcas offline, recibe `ocurrido_en` y `registrado_por_id`, valida al autor autenticado y admite el flujo acordado con GPS validado localmente, sin código temporal ni coordenadas persistidas. Respeta la prioridad de las marcas de R o A autorizado. | E, exclusivamente sobre su propia asistencia. | Pendiente |
+| `GET /estancias/{id}/codigo-asistencia` | Obtiene el código vigente de cinco minutos. | R · A con `codigo_asistencia.ver`, exclusivamente en su estancia. | Pendiente |
+| `GET /ausencias` · `GET /ausencias/{id}` | Consulta permisos y vacaciones autorizados. | P global según P25. R para gestión de su estancia como criterio de la lista consolidada. La lectura directa de ausencias propias por E queda por definir. | Pendiente |
+| `POST /ausencias` · `PATCH /ausencias/{id}` · `DELETE /ausencias/{id}` | Registra, modifica o revoca una ausencia administrativa. | R de la estancia, según P20. | Pendiente |
+
+## 4. Tareas y plantillas
+
+| Método y ruta | Qué hace | Roles permitidos y alcance | Estado |
+|---|---|---|---|
+| `GET /task-templates` | Lista plantillas individuales con ID, nombre y descripción. | R · A con `task_template.ver`. | Pendiente |
+| `POST /task-templates` | Crea una plantilla de tarea. | R · A con `task_template.crear`. | Pendiente |
+| `PATCH /task-templates/{id}` | Edita una plantilla de tarea. | R · A con `task_template.editar`. | Pendiente |
+| `DELETE /task-templates/{id}` | Elimina una plantilla de tarea. | R · A con `task_template.eliminar`. | Pendiente |
+| `GET /task-set-templates` · `GET /task-set-templates/{id}` | Lista conjuntos reutilizables o consulta uno con sus miembros en orden. | R · A con `task_set_template.ver`. | Pendiente |
+| `POST /task-set-templates` | Crea un conjunto reutilizable. | R · A con `task_set_template.crear`. | Pendiente |
+| `PATCH /task-set-templates/{id}` | Edita los datos del conjunto. | R · A con `task_set_template.editar`. | Pendiente |
+| `PUT /task-set-templates/{id}/miembros` | Guarda los miembros del conjunto y su orden. | R · A con `task_set_template.editar`. | Pendiente |
+| `DELETE /task-set-templates/{id}` | Elimina el conjunto reutilizable. | R · A con `task_set_template.eliminar`. | Pendiente |
+| `GET /daily-task-sets` · `GET /daily-task-sets/{id}` | Consulta conjuntos diarios y sus tareas. | E para hoy en su estancia · R para el historial de su estancia · A con `daily_task_set.ver` según P18 · P global según P25. | Pendiente |
+| `POST /daily-task-sets` | Crea manualmente el conjunto de una fecha. | R · A con `daily_task_set.crear`. | Pendiente |
+| `PATCH /daily-task-sets/{id}` | Edita el conjunto diario dentro de las condiciones permitidas. | R · A con `daily_task_set.editar`. | Pendiente |
+| `GET /asistencias/{id}/tasks` | Consulta las tareas asignadas a un turno. | E para su propia asistencia según R03. P25 contempla que P vea las tareas dentro de `GET /asistencias/{id}`. El acceso administrativo a esta subruta queda por precisar. | Pendiente |
+| `POST /tasks` | Agrega una tarea a un conjunto diario o una asistencia. | R · A con `task.crear`. Para tareas asignadas aplica la propuesta P21. | Pendiente |
+| `PATCH /tasks/{id}` | Edita el contenido o la sala de una tarea. | R · A con `task.editar`, siguiendo P21. | Pendiente |
+| `DELETE /tasks/{id}` | Elimina una tarea que cumpla las condiciones de P21. | R · A con `task.eliminar`. | Pendiente |
+| `PATCH /tasks/{id}/completado` | Marca o desmarca una tarea. | E para tareas de su propia asistencia durante el turno o tareas diarias de hoy en su estancia. | Pendiente |
+
+## 5. Solicitudes, incidentes, bitácoras y relevo
+
+| Método y ruta | Qué hace | Roles permitidos y alcance | Estado |
+|---|---|---|---|
+| `POST /solicitudes` | Crea una solicitud. | E, a nombre propio. | Pendiente |
+| `GET /solicitudes` · `GET /solicitudes/{id}` | Lista o consulta solicitudes. | E para las propias · R para su estancia · A con `solicitud.ver` para su estancia · P global. | Pendiente |
+| `POST /solicitudes/{id}/aprobar` | Aprueba una solicitud y aplica el efecto correspondiente. | R. P08–P10 también proponen A con `solicitud.resolver` para salida anticipada, aclaración de retraso y cambio de turno. Falta confirmar la delegación para permisos y vacaciones. | Pendiente |
+| `POST /solicitudes/{id}/rechazar` | Rechaza una solicitud y registra la resolución. | R según U14. Falta confirmar expresamente si `solicitud.resolver` también autoriza el rechazo por A. | Pendiente |
+| `POST /incidentes` | Registra un incidente. | R · A con `incidente.crear`. | Pendiente |
+| `GET /incidentes` · `GET /incidentes/{id}` | Lista, filtra o consulta incidentes. | R · A con `incidente.ver`, en su estancia · P global. | Pendiente |
+| `PATCH /incidentes/{id}/estado` | Inicia seguimiento, resuelve o descarta un incidente. | R · A con `incidente.gestionar`. | Pendiente |
+| `POST /bitacoras` | Crea la bitácora de una asistencia del autor. Al sincronizar, recibe su UUID, `asistencia_id`, `creado_por_id`, título, contenido y `creado_en`; valida al autor y mantiene una bitácora por asistencia. | R · A con `bitacora.crear`, ambos sobre su propia asistencia. | Pendiente |
+| `GET /bitacoras` · `GET /bitacoras/{id}` | Lista o consulta bitácoras. | P global según P25. Para R está definida la consulta de la bitácora anterior. El alcance del listado general para R y A queda por precisar. | Pendiente |
+| `PATCH /bitacoras/{id}` | Edita una bitácora dentro de la ventana permitida. | R autor · A autor con `bitacora.editar`, según P01. | Pendiente |
+| `GET /estancias/{id}/reporte-relevo` | Consulta la bitácora anterior, los incidentes del turno de origen y las tareas diarias pendientes. | R · A con `reporte_relevo.ver`, en su estancia · P global, según P03. | Pendiente |
+
+## 6. Presidencia y auditoría
+
+| Método y ruta | Qué hace | Roles permitidos y alcance | Estado |
+|---|---|---|---|
+| `GET /presidencia/resumen` | Consulta el panorama general de personal, cobertura, solicitudes e incidentes. | P, global. | Pendiente |
+| `GET /presidencia/cobertura` | Consulta personal requerido, programado, presente y faltante. | P, global o filtrado por estancia y sala. | Pendiente |
+| `GET /presidencia/estadisticas/asistencia` | Consulta asistencia, ausentismo, retrasos y salidas anticipadas. | P, global. | Pendiente |
+| `GET /presidencia/estadisticas/personal` | Consulta distribución y estadísticas históricas de personal. | P, global. | Pendiente |
+| `GET /presidencia/movimientos-personal` | Lista altas, bajas y traslados registrados. | P, global. | Pendiente |
+| `GET /presidencia/reportes/personal` · `GET /presidencia/reportes/personal.csv` | Consulta o exporta el reporte histórico con los mismos filtros. | P, global. | Pendiente |
+| `GET /usuarios/{id}/historial` | Consulta la trayectoria disponible de un usuario. | P, según P25. | Pendiente |
+| `GET /auditoria` · `GET /auditoria/{id}` | Consulta eventos de auditoría y su detalle. | P, según P22. | Pendiente |
+
+## Requisitos comunes de sincronización
+
+Para las marcas de entrada/salida, `PATCH /asistencias/{id}` y `POST /bitacoras`, revalidar sesión, permisos y alcance de la estancia en cada solicitud. Los reintentos conservan los datos originales y se resuelven según el estado actual de la asistencia o bitácora. Conservar la hora original en UTC ISO 8601 con milisegundos (`2026-11-25T08:30:00.000Z`). Devolver la confirmación o el rechazo definitivo y los datos confirmados para actualizar SQLite. Los errores de red conservan la operación local pendiente.
+
+## Permisos
+
+| Clave | Descripción |
+|---|---|
+| `asistencia.crear` | Programar asistencias |
+| `asistencia.registrar` | Registrar manualmente entradas y salidas de empleados de la estancia mediante `PATCH /asistencias/{id}` |
+| `asistencia.ver` | Consultar turnos asignados y asistencias del personal de la estancia |
+| `bitacora.crear` | Crear una bitácora de una asistencia propia |
+| `bitacora.editar` | Editar una bitácora propia dentro del plazo permitido |
+| `codigo_asistencia.ver` | Consultar el código vigente de asistencia |
+| `daily_task_set.crear` | Crear conjuntos diarios de tareas |
+| `daily_task_set.editar` | Editar conjuntos diarios de tareas |
+| `daily_task_set.ver` | Consultar conjuntos diarios de tareas |
+| `incidente.crear` | Registrar incidentes |
+| `incidente.gestionar` | Gestionar el estado de incidentes |
+| `incidente.ver` | Consultar incidentes |
+| `personal.ver` | Consultar personal por turno en la estancia |
+| `reporte_relevo.ver` | Consultar el reporte de relevo |
+| `sala.crear` | Crear salas |
+| `sala.editar` | Editar salas |
+| `sala.eliminar` | Eliminar salas |
+| `sala.ver` | Consultar salas de la estancia |
+| `solicitud.resolver` | Resolver solicitudes según las reglas de cada tipo |
+| `solicitud.ver` | Consultar solicitudes de la estancia |
+| `task.crear` | Crear tareas |
+| `task.editar` | Editar tareas |
+| `task.eliminar` | Eliminar tareas |
+| `task_set_template.crear` | Crear plantillas de conjuntos de tareas |
+| `task_set_template.editar` | Editar plantillas de conjuntos de tareas |
+| `task_set_template.eliminar` | Eliminar plantillas de conjuntos de tareas |
+| `task_set_template.ver` | Consultar plantillas de conjuntos de tareas |
+| `task_template.crear` | Crear plantillas de tareas |
+| `task_template.editar` | Editar plantillas de tareas |
+| `task_template.eliminar` | Eliminar plantillas de tareas |
+| `task_template.ver` | Consultar plantillas de tareas |
+| `turno_template.crear` | Crear plantillas de turno |
+| `turno_template.editar` | Editar plantillas de turno |
+| `turno_template.eliminar` | Eliminar plantillas de turno |
+| `turno_template.ver` | Consultar plantillas de turno |
+| `usuario.crear` | Dar de alta empleados en la estancia |
+
+## Cuentas de prueba
+
+| ID | Nombre | Apellido | Correo | Rol | Estatus | estancia_id |
+|---:|---|---|---|---|---|---:|
+| 1 | Responsable | Prueba | responsable.prueba@example.com | responsable | activo | 1 |
+| 2 | Paula | Prueba | presidente@staffnest.test | presidente | activo |  |
+| 3 | Rosa | Prueba | responsable.norte@staffnest.test | responsable | activo | 4 |
+| 4 | Raul | Prueba | responsable.sur@staffnest.test | responsable | activo | 5 |
+| 5 | Andrea | Prueba | asistente.norte@staffnest.test | asistente | activo | 4 |
+| 6 | Elena | Prueba | empleado.norte@staffnest.test | empleado | activo | 4 |
+| 7 | Erik | Prueba | empleado.sur@staffnest.test | empleado | activo | 5 |
+| 8 | Pablo | Prueba | permiso.norte@staffnest.test | empleado | en_permiso | 4 |
+| 9 | Vero | Prueba | vacaciones.norte@staffnest.test | empleado | en_vacaciones | 4 |
+| 10 | Bruno | Prueba | baja.norte@staffnest.test | empleado | baja | 4 |
+| 11 | Tania | Prueba | transferido.sur@staffnest.test | empleado | transferido | 5 |

@@ -25,6 +25,26 @@ from app.password_utils import cupo_argon2, hasher
 
 router = APIRouter(prefix="/api/v1/usuarios", tags=["Usuarios"])
 
+class PerfilEdicion(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+    )
+
+    nombre: str | None = Field(default=None, min_length=1, max_length=150)
+    apellido: str | None = Field(default=None, min_length=1, max_length=150)
+    correo: str | None = Field(default=None, min_length=5, max_length=320)
+
+    @model_validator(mode="after")
+    def validar_edicion(self):
+        if not self.model_fields_set:
+            raise ValueError("Envía al menos un campo para editar")
+
+        for campo in self.model_fields_set:
+            if getattr(self, campo) is None:
+                raise ValueError(f"{campo} no admite null")
+
+        return self
 
 class UsuarioLectura(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -315,6 +335,25 @@ def autorizar_alta(db: Db, actor: Usuario, rol: Rol) -> None:
     elif actor.rol != Rol.responsable:
         raise HTTPException(403, "Sin permiso para dar de alta usuarios")
 
+@router.patch("/me", response_model=UsuarioLectura)
+def editar_perfil(
+    datos: PerfilEdicion,
+    usuario: UsuarioActual,
+    db: Db,
+) -> UsuarioLectura:
+    actor = db.scalar(
+        select(Usuario)
+        .where(Usuario.id == usuario.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+    if actor is None or actor.estatus not in ESTATUS_PERMITIDOS:
+        raise HTTPException(401, "Sesión inválida o expirada")
+
+    cambios = datos.model_dump(exclude_unset=True)
+
+    return guardar_edicion(db, actor, actor, cambios)
 
 @router.get("", response_model=list[UsuarioLectura])
 def listar_usuarios(

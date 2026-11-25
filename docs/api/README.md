@@ -2,6 +2,8 @@
 
 Esta guía describe los endpoints registrados en StaffNest API `0.1.0` y su comportamiento según el código del repositorio. Los correos, identificadores y fechas de los ejemplos son ilustrativos. Sustituye esos valores por datos del entorno con el que trabajes.
 
+Consulta la [lista de endpoints y permisos](lista-de-endpoints-y-permisos.md) para ver el alcance por rol y el estado de implementación documentado.
+
 ## Índice
 
 - [Conexión y preparación del entorno](#conexión-y-preparación-del-entorno)
