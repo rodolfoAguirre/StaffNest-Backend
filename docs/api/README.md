@@ -81,7 +81,8 @@ Los roles y las concesiones se consultan en la base de datos en cada operación.
 | Crear empleados | Denegado | Su estancia | Su estancia, con `usuario.crear` | Denegado |
 | Crear asistentes | Denegado | Su estancia | Denegado | Denegado |
 | Reingresar personal transferido mediante alta | Denegado | Estancia destino | Denegado | Denegado |
-| Editar, dar de baja y trasladar personal | Denegado | Empleados y asistentes de su estancia | Denegado | Denegado |
+| Editar personal | Denegado | Empleados y asistentes de su estancia | Empleados y asistentes de su estancia, con `usuario.modificar` | Denegado |
+| Dar de baja y trasladar personal | Denegado | Empleados y asistentes de su estancia | Denegado | Denegado |
 | Cambiar el turno propio con `/turno-default` | Denegado | Sí, sobre sí mismo | Denegado | Denegado |
 | Consultar catálogo de permisos | Sí | Sí | Denegado | Denegado |
 | Consultar concesiones de un asistente | Cualquier estancia | Su estancia | Solo las propias | Denegado |
@@ -165,7 +166,7 @@ Cada elemento del catálogo y de las concesiones contiene `clave` y `descripcion
 | GET | `/api/v1/usuarios/{usuario_id}` | Presidente o responsable | `200`, `UsuarioLectura`. |
 | POST | `/api/v1/usuarios` | Responsable o asistente autorizado | `201` en alta, `200` en reingreso, `AltaRespuesta`. |
 | PATCH | `/api/v1/usuarios/me` | Cualquier rol, sobre sí mismo | `200`, `UsuarioLectura`. |
-| PATCH | `/api/v1/usuarios/{usuario_id}` | Responsable | `200`, `UsuarioLectura`. |
+| PATCH | `/api/v1/usuarios/{usuario_id}` | Responsable o asistente con `usuario.modificar` | `200`, `UsuarioLectura`. |
 | PATCH | `/api/v1/usuarios/{usuario_id}/turno-default` | Responsable sobre sí mismo | `200`, `UsuarioLectura`. |
 | POST | `/api/v1/usuarios/{usuario_id}/baja` | Responsable | `204`. |
 | POST | `/api/v1/usuarios/{usuario_id}/traslado` | Responsable | `204`. |
@@ -404,17 +405,18 @@ El cambio de correo es inmediato, sin verificación adicional. Conserva las sesi
 
 ### PATCH /api/v1/usuarios/{usuario_id}
 
-Edita un empleado o asistente de la estancia del responsable autenticado. El destino debe tener un estatus distinto de `baja` y `transferido`.
+R y A con `usuario.modificar` pueden editar empleados y asistentes de su estancia. Ambos roles tienen los mismos campos y validaciones. El estatus actual del destino no impide editarlo.
 
 | Campo | Puede omitirse | Puede ser `null` | Validación |
 | --- | --- | --- | --- |
 | `nombre` | Sí | No | De 1 a 150 caracteres después de recortar espacios exteriores. |
 | `apellido` | Sí | No | De 1 a 150 caracteres después de recortar espacios exteriores. |
 | `tipo_personal_id` | Sí | Sí | Entero positivo que exista en el catálogo. |
+| `estatus` | Sí | No | `activo`, `baja`, `transferido`, `en_vacaciones` o `en_permiso`. |
 | `sala_id` | Sí | Sí | Entero positivo de una sala de la estancia del actor. |
 | `turno_template_id` | Sí | Sí | Entero positivo de un turno de la estancia del actor. |
 
-Debes enviar al menos un campo. Omite los campos que quieras conservar. Envía `null` en una asignación para retirarla. El modelo admite únicamente los cinco campos de la tabla.
+Debes enviar al menos un campo. Omite los campos que quieras conservar. Envía `null` en una asignación para retirarla. El modelo admite únicamente los seis campos de la tabla.
 
 ```http
 PATCH /api/v1/usuarios/42 HTTP/1.1
@@ -432,12 +434,13 @@ Devuelve `200 OK` con [UsuarioLectura](#usuariolectura), reflejando los valores 
 
 | Código | Situación |
 | --- | --- |
-| `403` | Actor sin estancia o con un rol distinto de `responsable`. |
+| `403` | Actor sin estancia, rol no autorizado o asistente sin `usuario.modificar`. |
 | `404` | `Usuario no encontrado`. El destino no existe, está en otra estancia o su rol es distinto de `empleado` y `asistente`. |
-| `409` | `El estatus actual impide esta operación`. El destino está de baja o transferido. |
-| `422` | Cuerpo vacío, `nombre` o `apellido` con `null`, campos adicionales o asignaciones inválidas. |
+| `422` | Cuerpo vacío, `nombre`, `apellido` o `estatus` con `null`, campos adicionales o asignaciones inválidas. |
 
 Las asignaciones inválidas pueden devolver `Tipo de personal inválido`, `sala_id inválido para esta estancia` o `turno_template_id inválido para esta estancia`.
+
+Cambiar `estatus` aquí actualiza directamente esa columna y registra auditoría. No ejecuta los flujos de baja, traslado o ausencia: no cambia la estancia, elimina programación, retira concesiones ni crea ausencias. La autenticación sigue comprobando el estatus actual en cada solicitud. El permiso `usuario.modificar` se incorpora al catálogo mediante una migración; el responsable debe concederlo explícitamente al asistente.
 
 ### PATCH /api/v1/usuarios/{usuario_id}/turno-default
 

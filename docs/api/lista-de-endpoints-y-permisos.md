@@ -22,7 +22,7 @@ Pendiente - Necesita Actualizar - Implementado - Testeado
 | `POST /cuenta/restablecimiento` | Valida el token y establece la nueva contraseña. | Titular con token de recuperación válido, sin sesión previa. | Pendiente |
 | `POST /usuarios` | Da de alta al usuario y muestra una vez su contraseña inicial. | R puede crear empleados y asistentes de su estancia. A con `usuario.crear` puede crear solo empleados de su estancia, según el PDF. | Implementado |
 | `GET /usuarios` · `GET /usuarios/{usuario_id}` | Lista personal o consulta un perfil administrativo. | P, global · R, en su estancia. A con `personal.ver` consulta personal mediante `GET /estancias/{estancia_id}/personal`. | Implementado |
-| `PATCH /usuarios/{usuario_id}` | Edita datos administrativos. | R, sobre empleados y asistentes de su estancia. | Implementado |
+| `PATCH /usuarios/{usuario_id}` | Edita cualquier combinación de nombre, apellido, tipo_personal_id, estatus, sala_id y turno_template_id. | R · A con `usuario.modificar`, sobre empleados y asistentes de su estancia, con las mismas reglas para ambos roles. | Implementado |
 | `POST /usuarios/{usuario_id}/baja` | Registra la baja y revoca el acceso. | R, sobre empleados y asistentes de su estancia. | Implementado |
 | `POST /usuarios/{usuario_id}/traslado` | Traslada al usuario a otra estancia. | R de la estancia de origen, sobre empleados y asistentes. | Implementado |
 | `PATCH /usuarios/{usuario_id}/turno-default` | Cambia el turno por defecto del Responsable. | R, solo sobre sí mismo, según P11. | Implementado |
@@ -156,6 +156,7 @@ Para las marcas de entrada/salida, `PATCH /asistencias/{id}` y `POST /bitacoras`
 | `turno_template.eliminar` | Eliminar plantillas de turno |
 | `turno_template.ver` | Consultar plantillas de turno |
 | `usuario.crear` | Dar de alta empleados en la estancia |
+| `usuario.modificar` | Modificar nombre, apellido, tipo de personal, estatus, sala y turno predeterminado de empleados y asistentes de la estancia |
 
 ## Cuentas de prueba
 

@@ -74,6 +74,7 @@ class UsuarioEdicion(BaseModel):
     nombre: str | None = Field(default=None, min_length=1, max_length=150)
     apellido: str | None = Field(default=None, min_length=1, max_length=150)
     tipo_personal_id: int | None = Field(default=None, gt=0)
+    estatus: EstatusUsuario | None = None
     sala_id: int | None = Field(default=None, gt=0)
     turno_template_id: int | None = Field(default=None, gt=0)
 
@@ -82,7 +83,7 @@ class UsuarioEdicion(BaseModel):
         if not self.model_fields_set:
             raise ValueError("Envía al menos un campo para editar")
 
-        for campo in ("nombre", "apellido"):
+        for campo in ("nombre", "apellido", "estatus"):
             if campo in self.model_fields_set and getattr(self, campo) is None:
                 raise ValueError(f"{campo} no admite null")
 
@@ -390,19 +391,35 @@ def editar_usuario(
     db: Db,
 ) -> UsuarioLectura:
     actor = actor_para_escritura(db, usuario.id)
-    cambios = datos.model_dump(exclude_unset=True)
-
     if actor.rol == Rol.asistente:
-        if cambios.keys() - {"nombre", "apellido"}:
-            raise HTTPException(403, "Solo puedes editar nombre y apellido")
-
-        objetivo = buscar_personal_para_escritura(
-            db, actor, usuario_id, (Rol.empleado,)
+        permiso = db.scalar(
+            select(UsuarioPermiso.permiso_id)
+            .join(Permiso, Permiso.id == UsuarioPermiso.permiso_id)
+            .where(
+                UsuarioPermiso.usuario_id == actor.id,
+                Permiso.clave == "usuario.modificar",
+            )
         )
-    else:
-        objetivo = personal_administrable(db, actor, usuario_id)
-        validar_asignaciones(db, actor.estancia_id, cambios)
+        if permiso is None:
+            raise HTTPException(403, "Se requiere el permiso usuario.modificar")
+    elif actor.rol != Rol.responsable:
+        raise HTTPException(403, "Sin permiso para modificar usuarios")
 
+    objetivo = db.scalar(
+        select(Usuario)
+        .where(
+            Usuario.id == usuario_id,
+            Usuario.estancia_id == actor.estancia_id,
+            Usuario.rol.in_((Rol.empleado, Rol.asistente)),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if objetivo is None:
+        raise HTTPException(404, "Usuario no encontrado")
+
+    cambios = datos.model_dump(exclude_unset=True)
+    validar_asignaciones(db, actor.estancia_id, cambios)
     return guardar_edicion(db, actor, objetivo, cambios)
 
 
