@@ -4,7 +4,7 @@
 
 **A con clave** significa que el Responsable debe haberle concedido ese permiso al Asistente. Los permisos son independientes y se limitan a su estancia.
 
-Estado según los [routers registrados en el backend](https://github.com/rodolfoAguirre/StaffNest-Backend/blob/bccf8cb7fb463310c239cc94a040eb956cbc1afe/backend/app/api/router.py). Las rutas se muestran sin el prefijo `/api/v1`. «Implementado» indica que el método y la ruta tienen un manejador registrado en esa revisión.
+Estado según los [routers registrados en el backend](https://github.com/rodolfoAguirre/StaffNest-Backend/blob/bccf8cb7fb463310c239cc94a040eb956cbc1afe/backend/app/api/router.py). Las rutas se muestran sin el prefijo `/api/v1`. Las rutas implementadas usan los nombres de parámetros declarados en FastAPI. «Pendiente» identifica una operación para la que no se encontró un handler funcionalmente equivalente en esa revisión.
 
 ## 1. Sesión, cuenta, usuarios y permisos
 
@@ -13,32 +13,32 @@ Estado según los [routers registrados en el backend](https://github.com/rodolfo
 | `POST /sesiones` | Inicia sesión y emite el JWT. | Público para iniciar sesión. E, R, A y P pueden autenticarse si el estado de su cuenta lo permite. | Implementado |
 | `GET /sesiones/actual` | Consulta la sesión y el perfil propio. | E, R, A y P, sobre su propia sesión. | Implementado |
 | `DELETE /sesiones/actual` | Cierra la sesión del dispositivo. | E, R, A y P, sobre su propia sesión. | Implementado |
-| `PATCH /usuarios/me` | Edita los datos personales permitidos. | E, sobre su propio perfil. U01 solo define esta acción para Empleado. | Pendiente |
+| `PATCH /usuarios/me` | Edita los datos personales permitidos. | E, sobre su propio perfil. El handler `editar_usuario` exige rol R y limita el objetivo a empleados o asistentes de su estancia. | Pendiente |
 | `POST /cuenta/password` | Cambia la contraseña y revoca las sesiones existentes. | E, R, A y P, sobre su propia cuenta. | Pendiente |
 | `POST /cuenta/recuperacion` | Solicita la recuperación de contraseña. | Público, con respuesta genérica. | Pendiente |
 | `POST /cuenta/restablecimiento` | Valida el token y establece la nueva contraseña. | Titular con token de recuperación válido, sin sesión previa. | Pendiente |
 | `POST /usuarios` | Da de alta al usuario y muestra una vez su contraseña inicial. | R puede crear empleados y asistentes de su estancia. A con `usuario.crear` puede crear solo empleados de su estancia, según el PDF. | Implementado |
-| `GET /usuarios` · `GET /usuarios/{id}` | Lista personal o consulta un perfil administrativo. | P global según P25. R en su estancia como criterio de la lista consolidada. Para A, `personal.ver` está documentado expresamente en la consulta de personal por estancia. | Implementado |
-| `PATCH /usuarios/{id}` | Edita datos administrativos. | R, sobre empleados y asistentes de su estancia. | Implementado |
-| `POST /usuarios/{id}/baja` | Registra la baja y revoca el acceso. | R, sobre empleados y asistentes de su estancia. | Implementado |
-| `POST /usuarios/{id}/traslado` | Traslada al usuario a otra estancia. | R de la estancia de origen, sobre empleados y asistentes. | Implementado |
-| `PATCH /usuarios/{id}/turno-default` | Cambia el turno por defecto del Responsable. | R, solo sobre sí mismo, según P11. | Implementado |
+| `GET /usuarios` · `GET /usuarios/{usuario_id}` | Lista personal o consulta un perfil administrativo. | P, global · R, en su estancia. A con `personal.ver` consulta personal mediante `GET /estancias/{estancia_id}/personal`. | Implementado |
+| `PATCH /usuarios/{usuario_id}` | Edita datos administrativos. | R, sobre empleados y asistentes de su estancia. | Implementado |
+| `POST /usuarios/{usuario_id}/baja` | Registra la baja y revoca el acceso. | R, sobre empleados y asistentes de su estancia. | Implementado |
+| `POST /usuarios/{usuario_id}/traslado` | Traslada al usuario a otra estancia. | R de la estancia de origen, sobre empleados y asistentes. | Implementado |
+| `PATCH /usuarios/{usuario_id}/turno-default` | Cambia el turno por defecto del Responsable. | R, solo sobre sí mismo, según P11. | Implementado |
 | `GET /permisos` | Consulta el catálogo de permisos delegables. | R y P según P18. Para A, P18 especifica la consulta de sus propias concesiones. | Implementado |
-| `GET /usuarios/{id}/permisos` | Consulta los permisos concedidos a un asistente. | R para asistentes de su estancia · A para sus propios permisos · P en lectura. | Implementado |
-| `PUT /usuarios/{id}/permisos/{clave}` · `DELETE /usuarios/{id}/permisos/{clave}` | Concede o retira un permiso. | R, exclusivamente sobre asistentes de su estancia. | Implementado |
+| `GET /usuarios/{usuario_id}/permisos` | Consulta los permisos concedidos a un asistente. | R para asistentes de su estancia · A para sus propios permisos · P en lectura. | Implementado |
+| `PUT /usuarios/{usuario_id}/permisos/{clave}` · `DELETE /usuarios/{usuario_id}/permisos/{clave}` | Concede o retira un permiso. | R, exclusivamente sobre asistentes de su estancia. | Implementado |
 
 ## 2. Estancias, salas y catálogos
 
 | Método y ruta | Qué hace | Roles permitidos y alcance | Estado |
 |---|---|---|---|
-| `GET /estancias` | Lista estancias. | P para el listado global. R08 cubre la consulta de la estancia propia del Empleado. | Implementado |
-| `GET /estancias/{id}` | Consulta el nombre y la dirección de una estancia. | E para su estancia · P para cualquier estancia. El acceso directo de R y A a esta ruta queda por precisar. | Implementado |
-| `GET /estancias/{id}/personal` | Consulta personal, disponibilidad y asignaciones para un turno. | R · A con `personal.ver`, en su estancia · P global, según P02. | Implementado |
-| `GET /estancias/{id}/autoridades` | Lista responsables y asistentes. | E, en su estancia, según R10. | Implementado |
-| `GET /estancias/{id}/salas` | Lista las salas de la estancia. | E y R en su estancia · A con `sala.ver`. P25 contempla lectura global de salas dentro del detalle de estancia. | Implementado |
-| `POST /estancias/{id}/salas` | Crea una sala. | R · A con `sala.crear`. | Implementado |
-| `PATCH /salas/{id}` | Edita una sala. | R · A con `sala.editar`. | Implementado |
-| `DELETE /salas/{id}` | Elimina una sala conforme a las reglas de referencias. | R · A con `sala.eliminar`. | Implementado |
+| `GET /estancias` | Lista estancias. | P, listado global. | Implementado |
+| `GET /estancias/{estancia_id}` | Consulta el nombre y la dirección de una estancia. | E, R y A para su propia estancia · P para cualquier estancia. | Implementado |
+| `GET /estancias/{estancia_id}/personal` | Consulta personal, disponibilidad y asignaciones para un turno. | R · A con `personal.ver`, en su estancia · P global, según P02. | Implementado |
+| `GET /estancias/{estancia_id}/autoridades` | Lista responsables y asistentes. | E, en su estancia, según R10. | Implementado |
+| `GET /estancias/{estancia_id}/salas` | Lista las salas de la estancia. | E y R en su estancia · A con `sala.ver` en su estancia · P en cualquier estancia. | Implementado |
+| `POST /estancias/{estancia_id}/salas` | Crea una sala. | R · A con `sala.crear`. | Implementado |
+| `PATCH /salas/{sala_id}` | Edita una sala. | R · A con `sala.editar`. | Implementado |
+| `DELETE /salas/{sala_id}` | Elimina una sala conforme a las reglas de referencias. | R · A con `sala.eliminar`. | Implementado |
 | `GET /catalogos/tipos-personal` · `GET /catalogos/tipos-solicitud` · `GET /catalogos/tipos-incidente` | Consulta los catálogos para formularios y filtros. | E, R, A y P autenticados, según P23. | Implementado |
 
 ## 3. Turnos, asistencias y ausencias
