@@ -72,7 +72,7 @@ Table asistencia {
 }
 
 Table marca_provisional {
-  id text [pk, not null, note: 'UUID de operación generado una vez y reutilizado en los reintentos']
+  id integer [pk, note: 'Identificador local de la marca']
   asistencia_id integer [not null, ref: > asistencia.id]
   registrado_por_id integer [not null, ref: > usuario.id]
   tipo text [not null, check: `tipo IN ('entrada','salida')`]
@@ -82,7 +82,7 @@ Table marca_provisional {
 }
 
 Table bitacora {
-  id text [pk, not null, note: 'UUID de la bitácora y de su operación de creación']
+  id text [pk, not null, note: 'UUID que identifica la bitácora']
   asistencia_id integer [not null, unique]
   creado_por_id integer [not null, ref: > usuario.id]
   titulo text [not null, check: `length(titulo) <= 150`]
