@@ -93,6 +93,24 @@ class UsuarioTraslado(BaseModel):
     estancia_destino_id: int = Field(gt=0)
 
 
+class PerfilPropioEdicion(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    nombre: str | None = Field(default=None, min_length=1, max_length=150)
+    apellido: str | None = Field(default=None, min_length=1, max_length=150)
+
+    @model_validator(mode="after")
+    def validar_edicion(self):
+        if not self.model_fields_set:
+            raise ValueError("Envía al menos un campo para editar")
+
+        for campo in self.model_fields_set:
+            if getattr(self, campo) is None:
+                raise ValueError(f"{campo} no admite null")
+
+        return self
+
+
 def consulta_usuarios_permitidos(actor: Usuario) -> Select[tuple[Usuario]]:
     consulta = select(Usuario)
 
@@ -323,6 +341,21 @@ def obtener_usuario(usuario_id: int, usuario: UsuarioActual, db: Db):
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
 
     return encontrado
+
+
+@router.patch("/me", response_model=UsuarioLectura)
+def editar_perfil_propio(
+    datos: PerfilPropioEdicion,
+    usuario: UsuarioActual,
+    db: Db,
+) -> UsuarioLectura:
+    actor = actor_para_escritura(db, usuario.id)
+    if actor.rol != Rol.empleado:
+        raise HTTPException(403, "Solo un empleado puede editar su propio perfil")
+
+    cambios = datos.model_dump(exclude_unset=True)
+    return guardar_edicion(db, actor, actor, cambios)
+
 
 @router.patch("/{usuario_id}", response_model=UsuarioLectura)
 def editar_usuario(

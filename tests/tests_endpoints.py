@@ -996,3 +996,48 @@ def test_entrada_salida_asistencia(api, sesion_dummy):
                         json={"causa": "Fin de prueba de marcas"})
         if baja.status_code != 204:
             print(f"Limpieza pendiente para usuario de prueba {usuario_id}: {baja.status_code}")
+
+
+def test_perfil_propio_edicion(api, sesion_dummy):
+    norte = sesion_dummy("responsable.norte")
+    datos = datos_alta("empleado")
+    alta = esperar(api.post(USUARIOS, headers=norte, json=datos), 201).json()
+    usuario_id = alta["usuario"]["id"]
+    ruta = f"{USUARIOS}/me"
+
+    try:
+        empleado = iniciar_sesion(api, datos["correo"], alta["password_inicial"])
+
+        editado = esperar(api.patch(ruta, headers=empleado, json={
+            "nombre": "  Andrea  ",
+        }), 200).json()
+        assert editado["id"] == usuario_id
+        assert editado["nombre"] == "Andrea"
+        assert editado["apellido"] == datos["apellido"]
+
+        for invalido in (
+            {},
+            {"nombre": None},
+            {"apellido": "   "},
+            {"correo": "otro@staffnest.test"},
+            {"rol": "responsable"},
+            {"nombre": "Cambio rechazado", "usuario_id": 6},
+        ):
+            esperar(api.patch(ruta, headers=empleado, json=invalido), 422)
+
+        perfil = esperar(api.get(f"{USUARIOS}/{usuario_id}", headers=norte), 200).json()
+        assert perfil["nombre"] == "Andrea"
+        assert perfil["correo"] == datos["correo"]
+    finally:
+        esperar(api.post(f"{USUARIOS}/{usuario_id}/baja", headers=norte, json={
+            "causa": "Fin de prueba de perfil propio",
+        }), 204)
+
+
+def test_perfil_propio_requiere_empleado(api, sesion_dummy):
+    ruta = f"{USUARIOS}/me"
+    cambio = {"nombre": "Nombre de prueba"}
+
+    esperar(api.patch(ruta, json=cambio), 401)
+    for alias in ("asistente.norte", "responsable.norte", "presidente"):
+        esperar(api.patch(ruta, headers=sesion_dummy(alias), json=cambio), 403)
