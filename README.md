@@ -4,6 +4,8 @@ StaffNest-Backend es la base de la API de StaffNest. La versión `0.1.0` incluye
 
 Para integrar el frontend, consulta la [guía de consumo de endpoints](docs/api/README.md), con autenticación, reglas por rol, solicitudes, respuestas, errores y ejemplos de JavaScript.
 
+Los [modelos y diagramas de base de datos](docs/database/README.md) y la [lista de endpoints y permisos](docs/api/lista-de-endpoints-y-permisos.md) complementan la guía de consumo.
+
 ## Índice
 
 - [Estado actual](#estado-actual)

@@ -1,0 +1,98 @@
+Project staffnest_movil {
+  database_type: 'SQLite'
+  Note: 'Una base por cuenta. Solo se descargan los datos autorizados. Fechas y horas TEXT en ISO 8601 con una misma referencia temporal. La aplicación presenta el horario local de la estancia.'
+}
+
+Table estancia {
+  id integer [pk]
+  nombre text [not null]
+  calle text
+  numero_exterior text
+  colonia text
+  codigo_postal text
+  ciudad text
+  municipio text
+  estado text
+  activo integer [not null, check: `activo IN (0,1)`]
+  latitud real [not null, check: `latitud BETWEEN -90 AND 90`]
+  longitud real [not null, check: `longitud BETWEEN -180 AND 180`]
+}
+
+Table sala {
+  id integer [pk]
+  estancia_id integer [not null, ref: > estancia.id]
+  nombre text [not null]
+  min_personal_requerido integer [not null]
+}
+
+Table usuario {
+  id integer [pk]
+  nombre text [not null]
+  apellido text [not null]
+  correo text
+  rol text [not null, check: `rol IN ('presidente','responsable','asistente','empleado')`, note: 'asistente se muestra como Coordinador']
+  estatus text [not null, check: `estatus IN ('activo','baja','transferido','en_vacaciones','en_permiso')`]
+  tipo_personal_nombre text [note: 'Nombre del catálogo tipo_personal descargado junto con el perfil']
+  estancia_id integer [ref: >? estancia.id]
+  sala_id integer [ref: >? sala.id]
+}
+
+Table contexto_local {
+  id integer [pk, check: `id = 1`]
+  usuario_id integer [not null, ref: > usuario.id]
+  sesion_expira_en text [not null]
+  ultima_actualizacion_en text [note: 'Última descarga confirmada para esta cuenta']
+  Note: 'El indicador de conexión se obtiene en tiempo real. Esta tabla solo guarda metadatos de la cuenta activa.'
+}
+
+Table permiso_local {
+  clave text [pk, not null, note: 'Clave de permiso efectivo de la cuenta activa, recibida del backend']
+}
+
+Table asistencia {
+  id integer [pk]
+  usuario_id integer [not null, ref: > usuario.id]
+  estancia_id integer [not null, ref: > estancia.id]
+  nombre_turno text [not null]
+  inicio_programado text [not null]
+  fin_programado text [not null]
+  entrada text
+  salida text
+  estatus_entrada text [check: `estatus_entrada IN ('a_tiempo','entrada_temprana','entrada_tardia','ausente')`]
+
+  indexes {
+    (usuario_id, inicio_programado)
+    (estancia_id, inicio_programado)
+  }
+  checks {
+    `fin_programado > inicio_programado`
+    `salida IS NULL OR (entrada IS NOT NULL AND salida >= entrada)`
+  }
+  Note: 'Turno asignado y marcas confirmadas por el servidor. La descarga incluye como mínimo los turnos asignados del día actual.'
+}
+
+Table marca_provisional {
+  id text [pk, not null, note: 'UUID de operación generado una vez y reutilizado en los reintentos']
+  asistencia_id integer [not null, ref: > asistencia.id]
+  registrado_por_id integer [not null, ref: > usuario.id]
+  tipo text [not null, check: `tipo IN ('entrada','salida')`]
+  modalidad text [not null, check: `modalidad IN ('personal_gps','manual')`]
+  ocurrido_en text [not null]
+  estado_sync text [not null, default: 'pendiente', check: `estado_sync IN ('pendiente','sincronizado','rechazado')`]
+  motivo_rechazo text
+  Note: 'El empleado se obtiene de asistencia.usuario_id. En el registro personal se valida el GPS antes de guardar la marca. No se persisten coordenadas del dispositivo ni códigos.'
+}
+
+Table bitacora {
+  id text [pk, not null, note: 'UUID de la bitácora y de su operación de creación']
+  asistencia_id integer [not null, unique]
+  creado_por_id integer [not null, ref: > usuario.id]
+  titulo text [not null, check: `length(titulo) <= 150`]
+  contenido text [not null]
+  creado_en text [not null]
+  estado_sync text [not null, default: 'pendiente', check: `estado_sync IN ('pendiente','sincronizado','rechazado')`]
+  motivo_rechazo text
+  Note: 'La estancia se obtiene de la asistencia. El servidor resuelve conflictos si dos dispositivos crean una bitácora para la misma asistencia.'
+}
+
+Ref: asistencia.id -? bitacora.asistencia_id
