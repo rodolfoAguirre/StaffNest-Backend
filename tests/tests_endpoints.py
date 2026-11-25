@@ -743,3 +743,256 @@ def test_asistente_edita_perfil_por_rol(api, sesion_dummy):
     finally:
         esperar(api.post(f"{ruta}/baja", headers=norte,
                          json={"causa": "Fin de prueba de edición"}), 204)
+
+def test_modificar_asistencia_futura(api, sesion_dummy):
+    norte = sesion_dummy("responsable.norte")
+    sur = sesion_dummy("responsable.sur")
+    asistente = sesion_dummy("asistente.norte")
+    alta = esperar(api.post(USUARIOS, headers=norte, json=datos_alta()), 201).json()
+    empleado_id = alta["usuario"]["id"]
+    fecha = date.today() + timedelta(days=10)
+
+    def programar_dia(dia):
+        cuerpo = {
+            "usuario_id": empleado_id,
+            "fecha": dia.isoformat(),
+            "turno_manual": {
+                "nombre": "Matutino de prueba",
+                "hora_inicio": "08:00:00",
+                "hora_fin": "16:00:00",
+                "tolerancia_inicio": 5,
+                "tolerancia_fin": 0,
+            },
+        }
+        return esperar(api.post(ASISTENCIAS, headers=norte, json=cuerpo), 201).json()
+
+    try:
+        primera = programar_dia(fecha)
+        ocupada = fecha + timedelta(days=1)
+        programar_dia(ocupada)
+        ruta = f"{ASISTENCIAS}/{primera['id']}"
+        cambio = {
+            "operacion": "reprogramar",
+            "fecha": ocupada.isoformat(),
+            "motivo": "Ajuste de cobertura",
+        }
+
+        esperar(api.patch(ruta, headers=asistente, json=cambio), 403)
+        esperar(api.patch(ruta, headers=sur, json=cambio), 404)
+        esperar(api.patch(ruta, headers=norte, json=cambio), 409)
+        actual = esperar(api.get(ruta, headers=norte), 200).json()
+        assert actual["inicio_programado"] == primera["inicio_programado"]
+
+        cambio["fecha"] = (fecha + timedelta(days=2)).isoformat()
+        movida = esperar(api.patch(ruta, headers=norte, json=cambio), 200).json()
+        assert movida["id"] == primera["id"]
+        assert movida["nombre_turno"] == primera["nombre_turno"]
+        assert (
+            datetime.fromisoformat(movida["inicio_programado"])
+            - datetime.fromisoformat(primera["inicio_programado"])
+        ) == timedelta(days=2)
+
+        # Una asistencia futura admite reprogramación, pero no corrección de marcas.
+        esperar(api.patch(ruta, headers=norte, json={
+            "operacion": "corregir_marcas",
+            "entrada": None,
+            "motivo": "Prueba de ventana",
+        }), 409)
+
+        motivo = {"motivo": "Cancelación de cobertura"}
+        esperar(api.request("DELETE", ruta, headers=sur, json=motivo), 404)
+        esperar(api.request("DELETE", ruta, headers=norte, json=motivo), 204)
+        esperar(api.get(ruta, headers=norte), 404)
+    finally:
+        esperar(api.post(f"{USUARIOS}/{empleado_id}/baja", headers=norte, json={
+            "causa": "Fin de prueba de asistencias",
+        }), 204)
+
+
+AUSENCIAS = "/api/v1/ausencias"
+
+
+def test_ausencias_permisos(api, sesion_dummy):
+    esperar(api.get(AUSENCIAS), 401)
+    esperar(api.get(AUSENCIAS, headers=sesion_dummy("asistente.norte")), 403)
+
+    empleado = sesion_dummy("empleado.norte")
+    sur = sesion_dummy("responsable.sur")
+    presidencia = sesion_dummy("presidente")
+    fecha = (date.today() + timedelta(days=10)).isoformat()
+    cuerpo = {
+        "usuario_id": 6,
+        "tipo": "permiso",
+        "fecha_inicio": fecha,
+        "fecha_fin": fecha,
+    }
+
+    esperar(api.post(AUSENCIAS, headers=empleado, json=cuerpo), 403)
+    esperar(api.post(AUSENCIAS, headers=presidencia, json=cuerpo), 403)
+    esperar(api.post(AUSENCIAS, headers=sur, json=cuerpo), 404)
+
+    filas = esperar(api.get(AUSENCIAS, headers=empleado), 200).json()
+    assert all(fila["usuario_id"] == 6 for fila in filas)
+
+
+def test_ausencias_ciclo_y_turno_nocturno(api, sesion_dummy):
+    norte = sesion_dummy("responsable.norte")
+    sur = sesion_dummy("responsable.sur")
+    presidencia = sesion_dummy("presidente")
+    otro_empleado = sesion_dummy("empleado.norte")
+    datos = datos_alta("empleado")
+    alta = esperar(api.post(USUARIOS, headers=norte, json=datos), 201).json()
+    empleado_id = alta["usuario"]["id"]
+    ruta_usuario = f"{USUARIOS}/{empleado_id}"
+
+    try:
+        propio = iniciar_sesion(api, datos["correo"], alta["password_inicial"])
+        primer_dia = date.today() + timedelta(days=10)
+        segundo_dia = primer_dia + timedelta(days=1)
+
+        turno = {
+            "usuario_id": empleado_id,
+            "fecha": primer_dia.isoformat(),
+            "turno_manual": {
+                "nombre": "Nocturno para probar ausencia",
+                "hora_inicio": "22:00:00",
+                "hora_fin": "06:00:00",
+                "tolerancia_inicio": 5,
+                "tolerancia_fin": 0,
+            },
+        }
+        asistencia = esperar(api.post(ASISTENCIAS, headers=norte, json=turno), 201).json()
+        ruta_turno = f"{ASISTENCIAS}/{asistencia['id']}"
+
+        cuerpo = {
+            "usuario_id": empleado_id,
+            "tipo": "permiso",
+            "fecha_inicio": segundo_dia.isoformat(),
+            "fecha_fin": segundo_dia.isoformat(),
+        }
+        creada = esperar(api.post(AUSENCIAS, headers=norte, json=cuerpo), 201).json()
+        ruta = f"{AUSENCIAS}/{creada['id']}"
+        assert creada["fecha_inicio"] == creada["fecha_fin"]
+        assert creada["solicitud_id"] is None
+
+        for headers in (norte, propio, presidencia):
+            esperar(api.get(ruta, headers=headers), 200)
+        for headers in (sur, otro_empleado):
+            esperar(api.get(ruta, headers=headers), 404)
+
+        esperar(api.get(ruta_turno, headers=norte), 404)
+        esperar(api.post(ASISTENCIAS, headers=norte, json=turno), 409)
+        esperar(api.post(AUSENCIAS, headers=norte, json=cuerpo), 409)
+
+        esperar(api.patch(ruta, headers=sur, json={"tipo": "vacaciones"}), 404)
+        editada = esperar(
+            api.patch(ruta, headers=norte, json={"tipo": "vacaciones"}), 200
+        ).json()
+        assert editada["tipo"] == "vacaciones"
+
+        esperar(api.delete(ruta, headers=norte), 204)
+        esperar(api.get(ruta, headers=norte), 404)
+        esperar(api.get(ruta_turno, headers=norte), 404)
+
+        # Tras la revocación se puede volver a programar de forma explícita.
+        esperar(api.post(ASISTENCIAS, headers=norte, json=turno), 201)
+    finally:
+        esperar(api.post(f"{ruta_usuario}/baja", headers=norte, json={
+            "causa": "Fin de prueba de ausencias",
+        }), 204)
+
+
+def test_codigo_asistencia_acceso(api, sesion_dummy):
+    ruta = f"{ESTANCIAS}/4/codigo-asistencia"
+    norte = sesion_dummy("responsable.norte")
+
+    esperar(api.get(ruta), 401)
+    esperar(api.get(ruta, headers=sesion_dummy("empleado.norte")), 403)
+    esperar(api.get(ruta, headers=sesion_dummy("presidente")), 403)
+    esperar(api.get(ruta, headers=sesion_dummy("responsable.sur")), 404)
+
+    respuesta = esperar(api.get(ruta, headers=norte), 200)
+    datos = respuesta.json()
+    assert respuesta.headers["Cache-Control"] == "no-store"
+    assert len(datos["codigo"]) == 5 and datos["codigo"].isdigit()
+    inicio = datetime.fromisoformat(datos["valido_desde"])
+    fin = datetime.fromisoformat(datos["valido_hasta"])
+    assert fin - inicio == timedelta(seconds=180)
+
+    otra = esperar(api.get(ruta, headers=norte), 200).json()
+    if otra["valido_desde"] == datos["valido_desde"]:
+        assert otra == datos
+
+
+def test_entrada_salida_asistencia(api, sesion_dummy):
+    from zoneinfo import ZoneInfo
+
+    norte = sesion_dummy("responsable.norte")
+    datos = datos_alta("empleado")
+    alta = esperar(api.post(USUARIOS, headers=norte, json=datos), 201).json()
+    usuario_id = alta["usuario"]["id"]
+    ruta_usuario = f"{USUARIOS}/{usuario_id}"
+    ruta_codigo = f"{ESTANCIAS}/4/codigo-asistencia"
+
+    def cuerpo_marca():
+        # Obtener el código justo antes de marcar reduce fallos al rotar.
+        vigente = esperar(api.get(ruta_codigo, headers=norte), 200).json()
+        return {
+            "codigo": vigente["codigo"],
+            "latitud": 25.7000,
+            "longitud": -100.3000,
+        }
+
+    try:
+        empleado = iniciar_sesion(api, datos["correo"], alta["password_inicial"])
+        local = datetime.now(ZoneInfo("America/Monterrey"))
+        # Turno de hoy que cubre la hora de la prueba, incluso cerca de medianoche.
+        inicio = local.replace(minute=0, second=0, microsecond=0)
+        fin = inicio + timedelta(hours=2)
+        turno = {
+            "usuario_id": usuario_id,
+            "fecha": inicio.date().isoformat(),
+            "turno_manual": {
+                "nombre": "Prueba de marcas",
+                "hora_inicio": inicio.strftime("%H:%M:%S"),
+                "hora_fin": fin.strftime("%H:%M:%S"),
+                "tolerancia_inicio": 5,
+                "tolerancia_fin": 0,
+            },
+        }
+        creada = esperar(api.post(ASISTENCIAS, headers=norte, json=turno), 201).json()
+        ruta = f"{ASISTENCIAS}/{creada['id']}"
+
+        esperar(api.post(f"{ruta}/salida", headers=empleado, json=cuerpo_marca()), 409)
+        esperar(api.post(f"{ruta}/entrada", headers=sesion_dummy("empleado.norte"),
+                         json=cuerpo_marca()), 404)
+
+        lejos = {**cuerpo_marca(), "latitud": 0, "longitud": 0}
+        esperar(api.post(f"{ruta}/entrada", headers=empleado, json=lejos), 403)
+
+        entrada = esperar(api.post(f"{ruta}/entrada", headers=empleado,
+                                   json=cuerpo_marca()), 200).json()
+        assert entrada["entrada"] is not None
+        assert entrada["salida"] is None
+        assert entrada["estatus_entrada"] in {
+            "entrada_temprana", "a_tiempo", "entrada_tardia",
+        }
+        repetida = esperar(api.post(f"{ruta}/entrada", headers=empleado,
+                                    json=cuerpo_marca()), 200).json()
+        assert repetida["entrada"] == entrada["entrada"]
+
+        salida = esperar(api.post(f"{ruta}/salida", headers=empleado,
+                                  json=cuerpo_marca()), 200).json()
+        assert datetime.fromisoformat(salida["salida"]) >= datetime.fromisoformat(
+            entrada["entrada"]
+        )
+        repetida = esperar(api.post(f"{ruta}/salida", headers=empleado,
+                                    json=cuerpo_marca()), 200).json()
+        assert repetida["salida"] == salida["salida"]
+    finally:
+        # Una entrada abierta impide la baja. Si falló después del check-in,
+        # conserva el error original y deja identificada la cuenta de prueba.
+        baja = api.post(f"{ruta_usuario}/baja", headers=norte,
+                        json={"causa": "Fin de prueba de marcas"})
+        if baja.status_code != 204:
+            print(f"Limpieza pendiente para usuario de prueba {usuario_id}: {baja.status_code}")
