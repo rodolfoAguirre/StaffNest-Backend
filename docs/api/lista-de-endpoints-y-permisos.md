@@ -8,12 +8,15 @@ Estado según los [routers registrados en el backend](https://github.com/rodolfo
 
 ## 1. Sesión, cuenta, usuarios y permisos
 
+Estados:
+Pendiente - Necesita Actualizar - Implementado - Testeado
+
 | Método y ruta | Qué hace | Roles permitidos y alcance | Estado |
 |---|---|---|---|
 | `POST /sesiones` | Inicia sesión y emite el JWT. | Público para iniciar sesión. E, R, A y P pueden autenticarse si el estado de su cuenta lo permite. | Implementado |
 | `GET /sesiones/actual` | Consulta la sesión y el perfil propio. Se usa al recuperar conexión para validar la sesión antes de sincronizar. | E, R, A y P, sobre su propia sesión. | Implementado |
 | `DELETE /sesiones/actual` | Cierra la sesión del dispositivo. | E, R, A y P, sobre su propia sesión. | Implementado |
-| `PATCH /usuarios/me` | Edita los datos personales permitidos. | E, sobre su propio perfil. El handler `editar_usuario` exige rol R y limita el objetivo a empleados o asistentes de su estancia. | Pendiente |
+| `PATCH /usuarios/me` | Edita los datos personales permitidos. | E, sobre su propio perfil. | Pendiente |
 | `POST /cuenta/password` | Cambia la contraseña y revoca las sesiones existentes. | E, R, A y P, sobre su propia cuenta. | Pendiente |
 | `POST /cuenta/recuperacion` | Solicita la recuperación de contraseña. | Público, con respuesta genérica. | Pendiente |
 | `POST /cuenta/restablecimiento` | Valida el token y establece la nueva contraseña. | Titular con token de recuperación válido, sin sesión previa. | Pendiente |
