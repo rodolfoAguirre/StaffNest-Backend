@@ -113,6 +113,24 @@ class UsuarioTraslado(BaseModel):
     estancia_destino_id: int = Field(gt=0)
 
 
+class PerfilPropioEdicion(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    nombre: str | None = Field(default=None, min_length=1, max_length=150)
+    apellido: str | None = Field(default=None, min_length=1, max_length=150)
+
+    @model_validator(mode="after")
+    def validar_edicion(self):
+        if not self.model_fields_set:
+            raise ValueError("Envía al menos un campo para editar")
+
+        for campo in self.model_fields_set:
+            if getattr(self, campo) is None:
+                raise ValueError(f"{campo} no admite null")
+
+        return self
+
+
 def consulta_usuarios_permitidos(actor: Usuario) -> Select[tuple[Usuario]]:
     consulta = select(Usuario)
 
@@ -193,16 +211,18 @@ def actor_para_escritura(db: Db, actor_id: int) -> Usuario:
     return actor
 
 
-def personal_administrable(db: Db, actor: Usuario, usuario_id: int) -> Usuario:
-    if actor.rol != Rol.responsable:
-        raise HTTPException(403, "Se requiere el rol de responsable")
-
+def buscar_personal_para_escritura(
+    db: Db,
+    actor: Usuario,
+    usuario_id: int,
+    roles: tuple[Rol, ...],
+) -> Usuario:
     objetivo = db.scalar(
         select(Usuario)
         .where(
             Usuario.id == usuario_id,
             Usuario.estancia_id == actor.estancia_id,
-            Usuario.rol.in_((Rol.empleado, Rol.asistente)),
+            Usuario.rol.in_(roles),
         )
         .with_for_update()
         .execution_options(populate_existing=True)
@@ -212,6 +232,15 @@ def personal_administrable(db: Db, actor: Usuario, usuario_id: int) -> Usuario:
     if objetivo.estatus in (EstatusUsuario.baja, EstatusUsuario.transferido):
         raise HTTPException(409, "El estatus actual impide esta operación")
     return objetivo
+
+
+def personal_administrable(db: Db, actor: Usuario, usuario_id: int) -> Usuario:
+    if actor.rol != Rol.responsable:
+        raise HTTPException(403, "Se requiere el rol de responsable")
+
+    return buscar_personal_para_escritura(
+        db, actor, usuario_id, (Rol.empleado, Rol.asistente)
+    )
 
 
 def auditar_movimiento(
@@ -352,6 +381,21 @@ def obtener_usuario(usuario_id: int, usuario: UsuarioActual, db: Db):
 
     return encontrado
 
+
+@router.patch("/me", response_model=UsuarioLectura)
+def editar_perfil_propio(
+    datos: PerfilPropioEdicion,
+    usuario: UsuarioActual,
+    db: Db,
+) -> UsuarioLectura:
+    actor = actor_para_escritura(db, usuario.id)
+    if actor.rol != Rol.empleado:
+        raise HTTPException(403, "Solo un empleado puede editar su propio perfil")
+
+    cambios = datos.model_dump(exclude_unset=True)
+    return guardar_edicion(db, actor, actor, cambios)
+
+
 @router.patch("/{usuario_id}", response_model=UsuarioLectura)
 def editar_usuario(
     usuario_id: int,
@@ -360,10 +404,18 @@ def editar_usuario(
     db: Db,
 ) -> UsuarioLectura:
     actor = actor_para_escritura(db, usuario.id)
-    objetivo = personal_administrable(db, actor, usuario_id)
-
     cambios = datos.model_dump(exclude_unset=True)
-    validar_asignaciones(db, actor.estancia_id, cambios)
+
+    if actor.rol == Rol.asistente:
+        if cambios.keys() - {"nombre", "apellido"}:
+            raise HTTPException(403, "Solo puedes editar nombre y apellido")
+
+        objetivo = buscar_personal_para_escritura(
+            db, actor, usuario_id, (Rol.empleado,)
+        )
+    else:
+        objetivo = personal_administrable(db, actor, usuario_id)
+        validar_asignaciones(db, actor.estancia_id, cambios)
 
     return guardar_edicion(db, actor, objetivo, cambios)
 
