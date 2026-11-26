@@ -112,13 +112,44 @@ class CorreccionMarcas(MotivoCambio):
         return self
 
 
-def consulta_visible(actor: Usuario):
+class RegistroMarcas(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operacion: Literal["registrar_marcas"]
+    entrada: AwareDatetime | None = None
+    salida: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def validar_campos(self):
+        campos = self.model_fields_set.intersection({"entrada", "salida"})
+        if not campos:
+            raise ValueError("Indica al menos una marca")
+        if any(getattr(self, campo) is None for campo in campos):
+            raise ValueError("Las marcas enviadas no admiten null")
+        return self
+
+
+def tiene_permiso(db: Db, actor: Usuario, clave: str) -> bool:
+    return db.scalar(
+        select(UsuarioPermiso.permiso_id)
+        .join(Permiso, Permiso.id == UsuarioPermiso.permiso_id)
+        .where(UsuarioPermiso.usuario_id == actor.id, Permiso.clave == clave)
+    ) is not None
+
+
+def consulta_visible(db: Db, actor: Usuario):
     consulta = select(Asistencia)
     if actor.rol == Rol.presidente:
         return consulta
     if actor.rol == Rol.empleado:
         return consulta.where(Asistencia.usuario_id == actor.id)
     if actor.rol == Rol.responsable and actor.estancia_id is not None:
+        return consulta.where(Asistencia.estancia_id == actor.estancia_id)
+    if (
+        actor.rol == Rol.asistente
+        and actor.estancia_id is not None
+        and tiene_permiso(db, actor, "asistencia.ver")
+    ):
         return consulta.where(Asistencia.estancia_id == actor.estancia_id)
     raise HTTPException(403, "Sin permiso para consultar asistencias")
 
@@ -313,11 +344,16 @@ def programar(db: Db, usuario: Usuario, datos: AsistenciaAlta) -> AsistenciaLect
 
 
 def asistencia_para_cambio(
-    db: Db, usuario: Usuario, asistencia_id: int
+    db: Db, usuario: Usuario, asistencia_id: int, *, registro_manual: bool = False
 ) -> tuple[Usuario, Usuario, Asistencia]:
     actor = actor_para_escritura(db, usuario.id)
     if actor.rol != Rol.responsable:
-        raise HTTPException(403, "Se requiere el rol de responsable")
+        if not (
+            registro_manual
+            and actor.rol == Rol.asistente
+            and tiene_permiso(db, actor, "asistencia.registrar")
+        ):
+            raise HTTPException(403, "Sin permiso para modificar esta asistencia")
 
     alcance = select(Asistencia).where(
         Asistencia.id == asistencia_id,
@@ -339,6 +375,11 @@ def asistencia_para_cambio(
     )
     if empleado is None or asistencia is None:
         raise HTTPException(404, "Asistencia no encontrada")
+
+    if registro_manual and (
+        empleado.rol != Rol.empleado or empleado.estancia_id != actor.estancia_id
+    ):
+        raise HTTPException(404, "Empleado no encontrado en esta estancia")
 
     return actor, empleado, asistencia
 
@@ -446,6 +487,36 @@ def corregir_marcas(
         asistencia.estatus_entrada = EstatusEntrada.entrada_tardia
 
 
+def registrar_marcas_manuales(
+    asistencia: Asistencia, datos: RegistroMarcas, ahora: datetime
+) -> None:
+    marcas = {"entrada": asistencia.entrada, "salida": asistencia.salida}
+    for campo in datos.model_fields_set.intersection(marcas):
+        valor = getattr(datos, campo).astimezone(UTC).replace(tzinfo=None)
+        existente = marcas[campo]
+        if existente is not None and existente != valor:
+            raise HTTPException(409, "La marca ya existe; requiere corrección del responsable")
+        marcas[campo] = valor
+
+    entrada, salida = marcas["entrada"], marcas["salida"]
+    if any(marca is not None and marca > ahora for marca in marcas.values()):
+        raise HTTPException(422, "La marca no puede estar en el futuro")
+    if salida is not None and (entrada is None or salida < entrada):
+        raise HTTPException(422, "La salida requiere una entrada anterior o igual")
+
+    asistencia.entrada = entrada
+    asistencia.salida = salida
+    if entrada is not None:
+        if entrada < asistencia.inicio_programado:
+            asistencia.estatus_entrada = EstatusEntrada.entrada_temprana
+        elif entrada - asistencia.inicio_programado <= timedelta(
+            minutes=asistencia.tolerancia_inicio
+        ):
+            asistencia.estatus_entrada = EstatusEntrada.a_tiempo
+        else:
+            asistencia.estatus_entrada = EstatusEntrada.entrada_tardia
+
+
 def datos_auditoria_asistencia(asistencia: Asistencia) -> dict:
     return {
         **AsistenciaLectura.model_validate(asistencia).model_dump(mode="json"),
@@ -461,7 +532,7 @@ def listar_asistencias(
     limite: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    consulta = consulta_visible(usuario)
+    consulta = consulta_visible(db, usuario)
     if usuario_id is not None:
         consulta = consulta.where(Asistencia.usuario_id == usuario_id)
     return db.scalars(
@@ -474,7 +545,7 @@ def listar_asistencias(
 @router.get("/{asistencia_id}", response_model=AsistenciaLectura)
 def obtener_asistencia(asistencia_id: int, usuario: UsuarioActual, db: Db):
     asistencia = db.scalar(
-        consulta_visible(usuario).where(Asistencia.id == asistencia_id)
+        consulta_visible(db, usuario).where(Asistencia.id == asistencia_id)
     )
     if asistencia is None:
         raise HTTPException(404, "Asistencia no encontrada")
@@ -500,25 +571,30 @@ def crear_asistencia_rapida(
 def editar_asistencia(
     asistencia_id: int,
     datos: Annotated[
-        Reprogramacion | CorreccionMarcas,
+        Reprogramacion | CorreccionMarcas | RegistroMarcas,
         Field(discriminator="operacion"),
     ],
     usuario: UsuarioActual,
     db: Db,
 ) -> AsistenciaLectura:
-    actor, empleado, asistencia = asistencia_para_cambio(db, usuario, asistencia_id)
+    actor, empleado, asistencia = asistencia_para_cambio(
+        db, usuario, asistencia_id, registro_manual=isinstance(datos, RegistroMarcas)
+    )
     ahora = datetime.now(UTC).replace(tzinfo=None)
     anteriores = datos_auditoria_asistencia(asistencia)
 
-    if isinstance(datos, CorreccionMarcas):
+    if isinstance(datos, RegistroMarcas):
+        registrar_marcas_manuales(asistencia, datos, ahora)
+    elif isinstance(datos, CorreccionMarcas):
         corregir_marcas(asistencia, datos, ahora)
     else:
         reprogramar_asistencia(db, empleado, asistencia, datos, ahora)
 
     if datos_auditoria_asistencia(asistencia) != anteriores:
-        asistencia.observaciones = "\n".join(
-            filter(None, [asistencia.observaciones, datos.motivo])
-        )
+        if not isinstance(datos, RegistroMarcas):
+            asistencia.observaciones = "\n".join(
+                filter(None, [asistencia.observaciones, datos.motivo])
+            )
         auditar(
             db, actor, str(uuid4()), OperacionAuditoria.update,
             Asistencia.__tablename__, asistencia.id,

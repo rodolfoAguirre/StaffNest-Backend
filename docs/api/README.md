@@ -805,3 +805,22 @@ Estas rutas se envían sin cuerpo ni parámetros declarados. `HEAD` devuelve enc
 Con el servidor local iniciado, abre Swagger UI y usa **Authorize** para introducir el token recibido del login. El esquema generado muestra los modelos y las rutas. Algunos errores de negocio y el `200` de reingreso se implementan en los handlers y requieren consultar esta guía además del esquema. [Swagger UI](http://127.0.0.1:8000/docs), [ReDoc](http://127.0.0.1:8000/redoc), [OpenAPI](http://127.0.0.1:8000/openapi.json)
 
 Las fuentes del contrato son el [registro de routers](../../backend/app/api/router.py), los handlers de [sesiones](../../backend/app/api/routes/acceso/sesiones.py), [usuarios](../../backend/app/api/routes/acceso/usuarios.py) y [permisos](../../backend/app/api/routes/acceso/permisos.py), y las [dependencias de autenticación](../../backend/app/dependencias.py).
+
+## Consulta y registro manual de asistencias
+
+`GET /api/v1/asistencias` y `GET /api/v1/asistencias/{asistencia_id}` permiten E sobre sus asistencias, R sobre su estancia, P global y A con `asistencia.ver` sobre su estancia. El permiso se consulta en cada solicitud. Un asistente sin permiso recibe `403`; el detalle fuera de su estancia devuelve `404`.
+
+`PATCH /api/v1/asistencias/{asistencia_id}` admite el registro manual por R o A con `asistencia.registrar`, sobre empleados de su estancia:
+
+```json
+{
+  "operacion": "registrar_marcas",
+  "entrada": "2026-11-26T14:00:00Z"
+}
+```
+
+Puede enviarse `entrada`, `salida` o ambas. Al menos una es obligatoria; las marcas no admiten `null`, deben incluir zona horaria y no pueden estar en el futuro. La salida requiere una entrada anterior o igual. Se guardan en UTC y se actualiza el estatus de entrada. No se exige motivo, código ni GPS para esta captura administrativa.
+
+Una marca ya existente puede reenviarse con el mismo valor; cambiarla devuelve `409`. La solicitud completa se valida antes de aplicar las marcas y los cambios se auditan. Las operaciones `reprogramar` y `corregir_marcas`, así como eliminar la asistencia, siguen siendo exclusivas de R. `corregir_marcas` conserva su motivo obligatorio y su ventana de hoy/ayer.
+
+Los permisos `asistencia.ver` y `asistencia.registrar` son independientes y se incorporan al catálogo mediante migración, sin concesiones automáticas. Esta implementación cubre consulta y captura manual; la sincronización offline, su contrato de autor y la prioridad entre marcas siguen pendientes.
