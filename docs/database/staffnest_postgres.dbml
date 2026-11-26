@@ -1,0 +1,397 @@
+
+Enum "estatus_entrada" {
+  "a_tiempo"
+  "entrada_temprana"
+  "entrada_tardia"
+  "ausente"
+}
+
+Enum "estatus_incidente" {
+  "abierto"
+  "en_revision"
+  "resuelto"
+  "descartado"
+}
+
+Enum "estatus_solicitud" {
+  "pendiente"
+  "aprobada"
+  "rechazada"
+}
+
+Enum "estatus_usuario" {
+  "activo"
+  "baja"
+  "transferido"
+  "en_vacaciones"
+  "en_permiso"
+}
+
+Enum "operacion_auditoria" {
+  "insert"
+  "update"
+  "delete"
+}
+
+Enum "rol" {
+  "presidente"
+  "responsable"
+  "asistente"
+  "empleado"
+}
+
+Enum "tipo_ausencia" {
+  "permiso"
+  "vacaciones"
+}
+
+Enum "tipo_task_set_template" {
+  "general"
+  "especifico"
+}
+
+Table "alembic_version" {
+  "version_num" "character varying(32)" [pk, not null]
+}
+
+Table "asistencia" {
+  "id" integer [pk, not null]
+  "usuario_id" integer [not null]
+  "estancia_id" integer [not null]
+  "nombre_turno" "character varying(150)" [not null]
+  "inicio_programado" timestamp [not null]
+  "fin_programado" timestamp [not null]
+  "tolerancia_inicio" integer [not null, default: 0]
+  "tolerancia_fin" integer [not null, default: 0]
+  "task_set_template_id" integer
+  "entrada" timestamp
+  "estatus_entrada" estatus_entrada
+  "salida" timestamp
+  "observaciones" text
+  "turno_template_id" integer
+
+  Checks {
+    `((salida IS NULL) OR ((entrada IS NOT NULL) AND (salida >= entrada)))` [name: 'asistencia_orden_marcas']
+    `(fin_programado > inicio_programado)` [name: 'asistencia_orden_programado']
+  }
+
+  Indexes {
+    (usuario_id, inicio_programado) [type: btree, name: "ix_asistencia_usuario_inicio_programado"]
+  }
+}
+
+Table "auditoria" {
+  "id" bigint [pk, not null]
+  "actor_usuario_id" integer
+  "actor_identificador" "character varying(254)" [not null]
+  "operacion" operacion_auditoria [not null]
+  "tabla" "character varying(100)" [not null]
+  "clave_registro" json [not null]
+  "ocurrido_en" timestamp [not null]
+  "valores_anteriores" json
+  "valores_nuevos" json
+  "request_id" "character varying(100)"
+
+  Indexes {
+    (actor_usuario_id, ocurrido_en) [type: btree, name: "ix_auditoria_actor_ocurrido_en"]
+    request_id [type: btree, name: "ix_auditoria_request_id"]
+    (tabla, ocurrido_en) [type: btree, name: "ix_auditoria_tabla_ocurrido_en"]
+  }
+}
+
+Table "ausencia" {
+  "id" integer [pk, not null]
+  "usuario_id" integer [not null]
+  "tipo" tipo_ausencia [not null]
+  "fecha_inicio" date [not null]
+  "fecha_fin" date [not null]
+  "solicitud_id" uuid
+
+  Checks {
+    `(fecha_fin >= fecha_inicio)` [name: 'ausencia_orden_fechas']
+  }
+
+  Indexes {
+    (usuario_id, fecha_inicio, fecha_fin) [type: btree, name: "ix_ausencia_usuario_fechas"]
+  }
+}
+
+Table "bitacora" {
+  "id" uuid [pk, not null]
+  "estancia_id" integer [not null]
+  "creado_por_id" integer [not null]
+  "asistencia_id" integer [unique, not null]
+  "titulo" "character varying(150)" [not null]
+  "contenido" text [not null]
+  "creado_en" timestamp [not null]
+}
+
+Table "daily_task_set" {
+  "id" integer [pk, not null]
+  "estancia_id" integer [not null]
+  "task_set_template_id" integer
+  "fecha" date [not null]
+  "titulo" "character varying(150)"
+  "texto" text
+
+  Indexes {
+    (estancia_id, fecha) [type: btree, unique, name: "ix_daily_task_set_estancia_fecha"]
+  }
+}
+
+Table "estancia" {
+  "id" integer [pk, not null]
+  "nombre" "character varying(150)" [not null]
+  "calle" "character varying(150)"
+  "numero_exterior" "character varying(20)"
+  "colonia" "character varying(150)"
+  "codigo_postal" "character varying(10)"
+  "ciudad" "character varying(150)"
+  "municipio" "character varying(150)"
+  "estado" "character varying(100)"
+  "activo" boolean [not null]
+  "latitud" doubleprecision [not null]
+  "longitud" doubleprecision [not null]
+
+  Checks {
+    `((latitud >= ('-90'::integer)::double precision) AND (latitud <= (90)::double precision))` [name: 'estancia_latitud_valida']
+    `((longitud >= ('-180'::integer)::double precision) AND (longitud <= (180)::double precision))` [name: 'estancia_longitud_valida']
+  }
+}
+
+Table "incidente" {
+  "id" uuid [pk, not null]
+  "estancia_id" integer [not null]
+  "reportado_por_id" integer [not null]
+  "tipo_incidente_id" integer [not null]
+  "estatus" estatus_incidente
+  "titulo" "character varying(150)" [not null]
+  "descripcion" text [not null]
+  "creado_en" timestamp [not null]
+  "sala_id" integer
+  "resuelto_por_id" integer
+  "resuelto_en" timestamp
+  "resolucion" text
+  "usuario_reportado_id" integer
+}
+
+Table "permiso" {
+  "id" integer [pk, not null]
+  "clave" "character varying(100)" [unique, not null]
+  "descripcion" text [not null]
+}
+
+Table "sala" {
+  "id" integer [pk, not null]
+  "nombre" "character varying(150)" [not null]
+  "min_personal_requerido" integer [not null]
+  "estancia_id" integer [not null]
+}
+
+Table "sesion" {
+  "jti" uuid [pk, not null]
+  "usuario_id" integer [not null]
+  "creada_en" timestamp [not null]
+  "expira_en" timestamp [not null]
+  "revocada_en" timestamp
+
+  Indexes {
+    usuario_id [type: btree, name: "ix_sesion_usuario_id"]
+  }
+}
+
+Table "solicitud" {
+  "id" uuid [pk, not null]
+  "usuario_id" integer [not null]
+  "tipo_solicitud_id" integer [not null]
+  "estatus" estatus_solicitud [not null, default: `'pendiente'::public.estatus_solicitud`]
+  "motivo" text [not null]
+  "detalles" json [not null]
+  "creada_en" timestamp [not null]
+  "resuelta_por_id" integer
+  "resuelta_en" timestamp
+  "comentario_resolucion" text
+
+  Indexes {
+    (estatus, creada_en) [type: btree, name: "ix_solicitud_estatus_creada_en"]
+    (usuario_id, creada_en) [type: btree, name: "ix_solicitud_usuario_creada_en"]
+  }
+}
+
+Table "task" {
+  "id" integer [pk, not null]
+  "asistencia_id" integer
+  "daily_task_set_id" integer
+  "task_template_id" integer
+  "sala_id" integer
+  "nombre" "character varying(150)" [not null]
+  "descripcion" text
+  "completado" boolean [not null, default: false]
+  "orden" integer [not null]
+
+  Checks {
+    `(orden >= 1)` [name: 'task_orden_positivo']
+    `(((asistencia_id IS NOT NULL) AND (daily_task_set_id IS NULL)) OR ((asistencia_id IS NULL) AND (daily_task_set_id IS NOT NULL)))` [name: 'task_un_solo_padre']
+  }
+
+  Indexes {
+    asistencia_id [type: btree, name: "ix_task_asistencia_id"]
+    daily_task_set_id [type: btree, name: "ix_task_daily_task_set_id"]
+  }
+}
+
+Table "task_set_template" {
+  "id" integer [pk, not null]
+  "nombre" "character varying(150)" [not null]
+  "descripcion" text
+  "estancia_id" integer [not null]
+  "tipo" tipo_task_set_template [not null]
+}
+
+Table "task_set_template_task_template" {
+  "task_set_template_id" integer [not null]
+  "task_template_id" integer [not null]
+  "orden" integer [not null]
+
+  Checks {
+    `(orden >= 1)` [name: 'task_set_template_orden_positivo']
+  }
+
+  Indexes {
+    (task_set_template_id, task_template_id) [pk, name: "task_set_template_task_template_pkey"]
+  }
+}
+
+Table "task_template" {
+  "id" integer [pk, not null]
+  "nombre" "character varying(150)" [unique, not null]
+  "descripcion" text
+  "estancia_id" integer [not null]
+}
+
+Table "tipo_incidente" {
+  "id" integer [pk, not null]
+  "nombre" "character varying(50)" [unique, not null]
+}
+
+Table "tipo_personal" {
+  "id" integer [pk, not null]
+  "nombre" "character varying(50)" [unique, not null]
+}
+
+Table "tipo_solicitud" {
+  "id" integer [pk, not null]
+  "nombre" "character varying(50)" [unique, not null]
+}
+
+Table "turno_template" {
+  "id" integer [pk, not null]
+  "nombre" "character varying(150)" [not null]
+  "hora_inicio" time [not null]
+  "hora_fin" time [not null]
+  "tolerancia_inicio" integer [not null, default: 0]
+  "tolerancia_fin" integer [not null, default: 0]
+  "estancia_id" integer [not null]
+}
+
+Table "usuario" {
+  "id" integer [pk, not null]
+  "nombre" "character varying(150)" [not null]
+  "apellido" "character varying(150)" [not null]
+  "correo" "character varying(254)" [unique, not null]
+  "password" "character varying(255)" [not null]
+  "rol" rol [not null]
+  "tipo_personal_id" integer
+  "estatus" estatus_usuario [not null]
+  "estancia_id" integer
+  "sala_id" integer
+  "turno_template_id" integer
+  "intentos_fallidos" integer [not null, default: 0]
+  "bloqueado_hasta" timestamp
+  "ultimo_fallo_en" timestamp
+}
+
+Table "usuario_permiso" {
+  "usuario_id" integer [not null]
+  "permiso_id" integer [not null]
+
+  Indexes {
+    (usuario_id, permiso_id) [pk, name: "usuario_permiso_pkey"]
+  }
+}
+
+Ref "asistencia_estancia_id_fkey":"estancia"."id" <? "asistencia"."estancia_id"
+
+Ref "asistencia_task_set_template_id_fkey":"task_set_template"."id" ?<? "asistencia"."task_set_template_id"
+
+Ref "asistencia_usuario_id_fkey":"usuario"."id" <? "asistencia"."usuario_id"
+
+Ref "auditoria_actor_usuario_id_fkey":"usuario"."id" ?<? "auditoria"."actor_usuario_id"
+
+Ref "ausencia_solicitud_id_fkey":"solicitud"."id" ?<? "ausencia"."solicitud_id"
+
+Ref "ausencia_usuario_id_fkey":"usuario"."id" <? "ausencia"."usuario_id"
+
+Ref "bitacora_asistencia_id_fkey":"asistencia"."id" -? "bitacora"."asistencia_id"
+
+Ref "bitacora_creado_por_id_fkey":"usuario"."id" <? "bitacora"."creado_por_id"
+
+Ref "bitacora_estancia_id_fkey":"estancia"."id" <? "bitacora"."estancia_id"
+
+Ref "daily_task_set_estancia_id_fkey":"estancia"."id" <? "daily_task_set"."estancia_id"
+
+Ref "daily_task_set_task_set_template_id_fkey":"task_set_template"."id" ?<? "daily_task_set"."task_set_template_id"
+
+Ref "fk_asistencia_turno_template":"turno_template"."id" ?<? "asistencia"."turno_template_id"
+
+Ref "fk_incidente_usuario_reportado":"usuario"."id" ?<? "incidente"."usuario_reportado_id"
+
+Ref "incidente_estancia_id_fkey":"estancia"."id" <? "incidente"."estancia_id"
+
+Ref "incidente_reportado_por_id_fkey":"usuario"."id" <? "incidente"."reportado_por_id"
+
+Ref "incidente_resuelto_por_id_fkey":"usuario"."id" ?<? "incidente"."resuelto_por_id"
+
+Ref "incidente_sala_id_fkey":"sala"."id" ?<? "incidente"."sala_id"
+
+Ref "incidente_tipo_incidente_id_fkey":"tipo_incidente"."id" <? "incidente"."tipo_incidente_id"
+
+Ref "sala_estancia_id_fkey":"estancia"."id" <? "sala"."estancia_id"
+
+Ref "sesion_usuario_id_fkey":"usuario"."id" <? "sesion"."usuario_id"
+
+Ref "solicitud_resuelta_por_id_fkey":"usuario"."id" ?<? "solicitud"."resuelta_por_id"
+
+Ref "solicitud_tipo_solicitud_id_fkey":"tipo_solicitud"."id" <? "solicitud"."tipo_solicitud_id"
+
+Ref "solicitud_usuario_id_fkey":"usuario"."id" <? "solicitud"."usuario_id"
+
+Ref "task_asistencia_id_fkey":"asistencia"."id" ?<? "task"."asistencia_id"
+
+Ref "task_daily_task_set_id_fkey":"daily_task_set"."id" ?<? "task"."daily_task_set_id"
+
+Ref "task_sala_id_fkey":"sala"."id" ?<? "task"."sala_id"
+
+Ref "task_set_template_estancia_id_fkey":"estancia"."id" <? "task_set_template"."estancia_id"
+
+Ref "task_set_template_task_template_task_set_template_id_fkey":"task_set_template"."id" <? "task_set_template_task_template"."task_set_template_id"
+
+Ref "task_set_template_task_template_task_template_id_fkey":"task_template"."id" <? "task_set_template_task_template"."task_template_id"
+
+Ref "task_task_template_id_fkey":"task_template"."id" ?<? "task"."task_template_id"
+
+Ref "task_template_estancia_id_fkey":"estancia"."id" <? "task_template"."estancia_id"
+
+Ref "turno_template_estancia_id_fkey":"estancia"."id" <? "turno_template"."estancia_id"
+
+Ref "usuario_estancia_id_fkey":"estancia"."id" ?<? "usuario"."estancia_id"
+
+Ref "usuario_permiso_permiso_id_fkey":"permiso"."id" <? "usuario_permiso"."permiso_id"
+
+Ref "usuario_permiso_usuario_id_fkey":"usuario"."id" <? "usuario_permiso"."usuario_id"
+
+Ref "usuario_sala_id_fkey":"sala"."id" ?<? "usuario"."sala_id"
+
+Ref "usuario_tipo_personal_id_fkey":"tipo_personal"."id" ?<? "usuario"."tipo_personal_id"
+
+Ref "usuario_turno_template_id_fkey":"turno_template"."id" ?<? "usuario"."turno_template_id"
