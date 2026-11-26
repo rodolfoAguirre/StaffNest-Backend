@@ -40,7 +40,9 @@ jobs:
 #        run: python -m ruff format --check .
 
       - name: Run tests
-        run: python -m pytest -v
+        run: |
+          export ASISTENCIA_CODE_SECRET="$(openssl rand -hex 32)"
+          python -m pytest -v
 
   deploy-vm:
     needs: backend-checks
