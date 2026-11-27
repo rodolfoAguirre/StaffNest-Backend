@@ -636,7 +636,7 @@ ASISTENCIAS = "/api/v1/asistencias"
 
 def test_asistencias_permisos(api, sesion_dummy):
     esperar(api.get(ASISTENCIAS), 401)
-    esperar(api.get(ASISTENCIAS, headers=sesion_dummy("asistente.norte")), 403)
+    esperar(api.get(ASISTENCIAS, headers=sesion_dummy("asistente.norte")), 200)
 
     empleado = sesion_dummy("empleado.norte")
     esperar(api.post(f"{ASISTENCIAS}/rapida", headers=empleado, json={
@@ -1041,3 +1041,68 @@ def test_perfil_propio_requiere_empleado(api, sesion_dummy):
     esperar(api.patch(ruta, json=cambio), 401)
     for alias in ("asistente.norte", "responsable.norte", "presidente"):
         esperar(api.patch(ruta, headers=sesion_dummy(alias), json=cambio), 403)
+
+
+def test_programacion_responsable_y_asistente(api, sesion_dummy):
+    rosa = sesion_dummy("responsable.norte")
+    andrea = sesion_dummy("asistente.norte")
+    sur = sesion_dummy("responsable.sur")
+
+    rosa_id = esperar(api.get(f"{SESIONES}/actual", headers=rosa), 200).json()["id"]
+    andrea_id = esperar(api.get(f"{SESIONES}/actual", headers=andrea), 200).json()["id"]
+
+    turno = {
+        "nombre": "Turno de prueba para bitácora",
+        "hora_inicio": "08:00:00",
+        "hora_fin": "12:00:00",
+        "tolerancia_inicio": 5,
+        "tolerancia_fin": 0,
+    }
+    fecha_base = date.today() + timedelta(days=15)
+    creadas = []
+
+    try:
+        for persona_id in (rosa_id, andrea_id):
+            for dias in range(14):
+                fecha = fecha_base + timedelta(days=dias)
+                cuerpo = {
+                    "usuario_id": persona_id,
+                    "fecha": fecha.isoformat(),
+                    "turno_manual": turno,
+                }
+                respuesta = api.post(ASISTENCIAS, headers=rosa, json=cuerpo)
+                if respuesta.status_code != 409:
+                    break
+
+            creada = esperar(respuesta, 201).json()
+            ruta = f"{ASISTENCIAS}/{creada['id']}"
+            creadas.append(ruta)
+            assert creada["usuario_id"] == persona_id
+
+            # Reprogramar el mismo día con otras horas también comprueba
+            # que el PATCH admite al responsable y al asistente como titulares.
+            cambio = {
+                "operacion": "reprogramar",
+                "fecha": fecha.isoformat(),
+                "turno_manual": {
+                    **turno,
+                    "hora_inicio": "09:00:00",
+                    "hora_fin": "11:00:00",
+                },
+                "motivo": "Ajuste de horario de prueba",
+            }
+            esperar(api.patch(ruta, headers=rosa, json=cambio), 200)
+            esperar(api.get(ruta, headers=sur), 404)
+
+            if persona_id == andrea_id:
+                propia = esperar(api.get(ruta, headers=andrea), 200).json()
+                assert propia["usuario_id"] == andrea_id
+
+                # El responsable de otra estancia tampoco puede programar a Andrea.
+                esperar(api.post(ASISTENCIAS, headers=sur, json=cuerpo), 404)
+    finally:
+        for ruta in creadas:
+            esperar(api.request(
+                "DELETE", ruta, headers=rosa,
+                json={"motivo": "Fin de prueba de programación"},
+            ), 204)

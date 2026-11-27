@@ -112,7 +112,19 @@ class CorreccionMarcas(MotivoCambio):
         return self
 
 
-def consulta_visible(actor: Usuario):
+def tiene_permiso(db: Db, actor: Usuario, clave: str) -> bool:
+    permiso_id = db.scalar(
+        select(UsuarioPermiso.permiso_id)
+        .join(Permiso, Permiso.id == UsuarioPermiso.permiso_id)
+        .where(
+            UsuarioPermiso.usuario_id == actor.id,
+            Permiso.clave == clave,
+        )
+    )
+    return permiso_id is not None
+
+
+def consulta_visible(db: Db, actor: Usuario):
     consulta = select(Asistencia)
     if actor.rol == Rol.presidente:
         return consulta
@@ -120,6 +132,11 @@ def consulta_visible(actor: Usuario):
         return consulta.where(Asistencia.usuario_id == actor.id)
     if actor.rol == Rol.responsable and actor.estancia_id is not None:
         return consulta.where(Asistencia.estancia_id == actor.estancia_id)
+    if actor.rol == Rol.asistente:
+        if actor.estancia_id is not None and tiene_permiso(db, actor, "asistencia.ver"):
+            return consulta.where(Asistencia.estancia_id == actor.estancia_id)
+
+        return consulta.where(Asistencia.usuario_id == actor.id)
     raise HTTPException(403, "Sin permiso para consultar asistencias")
 
 
@@ -249,24 +266,32 @@ def horario_validado(
     return plantilla_id, turno, inicio, fin
 
 
+def puede_programar_persona(actor: Usuario, persona: Usuario) -> bool:
+    if actor.estancia_id is None or persona.estancia_id != actor.estancia_id:
+        return False
+
+    if actor.rol == Rol.responsable:
+        return persona.id == actor.id or persona.rol in (Rol.empleado, Rol.asistente)
+
+    # autorizar_programacion() ya comprobó asistencia.crear para el asistente.
+    return actor.rol == Rol.asistente and persona.rol == Rol.empleado
+
+
 def programar(db: Db, usuario: Usuario, datos: AsistenciaAlta) -> AsistenciaLectura:
     actor = actor_para_escritura(db, usuario.id)
     autorizar_programacion(db, actor)
 
-    # Serializa la programación por empleado. Los futuros endpoints de
-    # reprogramación y ausencias deben tomar este mismo bloqueo.
     empleado = db.scalar(
         select(Usuario)
         .where(
             Usuario.id == datos.usuario_id,
             Usuario.estancia_id == actor.estancia_id,
-            Usuario.rol == Rol.empleado,
         )
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    if empleado is None:
-        raise HTTPException(404, "Empleado no encontrado")
+    if empleado is None or not puede_programar_persona(actor, empleado):
+        raise HTTPException(404, "Persona no encontrada")
     if empleado.estatus in (EstatusUsuario.baja, EstatusUsuario.transferido):
         raise HTTPException(409, "El estatus del empleado impide programarlo")
 
@@ -358,6 +383,7 @@ def hora_local_turno(valor_utc: datetime):
 
 def reprogramar_asistencia(
     db: Db,
+    actor: Usuario,
     empleado: Usuario,
     asistencia: Asistencia,
     datos: Reprogramacion,
@@ -367,10 +393,10 @@ def reprogramar_asistencia(
 
     if (
         empleado.estancia_id != asistencia.estancia_id
-        or empleado.rol != Rol.empleado
+        or not puede_programar_persona(actor, empleado)
         or empleado.estatus in (EstatusUsuario.baja, EstatusUsuario.transferido)
     ):
-        raise HTTPException(409, "El empleado no se puede programar en esta estancia")
+        raise HTTPException(409, "La persona no se puede programar en esta estancia")
 
     conservar_turno = datos.turno_template_id is None and datos.turno_manual is None
     manual = datos.turno_manual
@@ -461,7 +487,7 @@ def listar_asistencias(
     limite: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    consulta = consulta_visible(usuario)
+    consulta = consulta_visible(db, usuario)
     if usuario_id is not None:
         consulta = consulta.where(Asistencia.usuario_id == usuario_id)
     return db.scalars(
@@ -474,7 +500,7 @@ def listar_asistencias(
 @router.get("/{asistencia_id}", response_model=AsistenciaLectura)
 def obtener_asistencia(asistencia_id: int, usuario: UsuarioActual, db: Db):
     asistencia = db.scalar(
-        consulta_visible(usuario).where(Asistencia.id == asistencia_id)
+        consulta_visible(db, usuario).where(Asistencia.id == asistencia_id)
     )
     if asistencia is None:
         raise HTTPException(404, "Asistencia no encontrada")
@@ -513,7 +539,7 @@ def editar_asistencia(
     if isinstance(datos, CorreccionMarcas):
         corregir_marcas(asistencia, datos, ahora)
     else:
-        reprogramar_asistencia(db, empleado, asistencia, datos, ahora)
+        reprogramar_asistencia(db, actor, empleado, asistencia, datos, ahora)
 
     if datos_auditoria_asistencia(asistencia) != anteriores:
         asistencia.observaciones = "\n".join(
