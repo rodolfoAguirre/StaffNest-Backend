@@ -1106,3 +1106,432 @@ def test_programacion_responsable_y_asistente(api, sesion_dummy):
                 "DELETE", ruta, headers=rosa,
                 json={"motivo": "Fin de prueba de programación"},
             ), 204)
+
+
+def test_solicitudes_creacion_y_visibilidad(api, sesion_dummy):
+    from datetime import date, timedelta
+
+    ruta = "/api/v1/solicitudes"
+    empleado = sesion_dummy("empleado.norte")
+    norte = sesion_dummy("responsable.norte")
+    sur = sesion_dummy("responsable.sur")
+    presidente = sesion_dummy("presidente")
+
+    esperar(api.get(ruta), 401)
+    catalogo = esperar(
+        api.get("/api/v1/catalogos/tipos-solicitud", headers=empleado), 200
+    ).json()
+    permiso_id = next(fila["id"] for fila in catalogo if fila["nombre"] == "permiso")
+
+    fecha = (date.today() + timedelta(days=10)).isoformat()
+    cuerpo = {
+        "tipo_solicitud_id": permiso_id,
+        "motivo": "Solicitud de prueba",
+        "detalles": {"version": 1, "fecha_inicio": fecha, "fecha_fin": fecha},
+    }
+    esperar(api.post(ruta, headers=norte, json=cuerpo), 403)
+    esperar(api.post(ruta, headers=empleado, json={**cuerpo, "usuario_id": 7}), 422)
+    esperar(api.post(ruta, headers=empleado, json={
+        **cuerpo, "detalles": {**cuerpo["detalles"], "version": 99},
+    }), 422)
+
+    creada = esperar(api.post(ruta, headers=empleado, json=cuerpo), 201).json()
+    perfil = esperar(api.get("/api/v1/sesiones/actual", headers=empleado), 200).json()
+    assert creada["usuario_id"] == perfil["id"]
+    assert creada["estatus"] == "pendiente"
+    assert creada["resuelta_en"] is None
+
+    detalle = f"{ruta}/{creada['id']}"
+    for headers in (empleado, norte, presidente):
+        assert esperar(api.get(detalle, headers=headers), 200).json()["id"] == creada["id"]
+
+    esperar(api.get(detalle, headers=sur), 404)
+    propias = esperar(api.get(ruta, headers=empleado), 200).json()
+    assert creada["id"] in {fila["id"] for fila in propias}
+    assert all(fila["usuario_id"] == perfil["id"] for fila in propias)
+
+
+def test_solicitudes_resolucion(api, sesion_dummy):
+    from datetime import date, timedelta
+
+    solicitudes = "/api/v1/solicitudes"
+    ausencias = "/api/v1/ausencias"
+    empleado = sesion_dummy("empleado.norte")
+    norte = sesion_dummy("responsable.norte")
+    sur = sesion_dummy("responsable.sur")
+    asistente = sesion_dummy("asistente.norte")
+
+    catalogo = esperar(
+        api.get("/api/v1/catalogos/tipos-solicitud", headers=empleado), 200
+    ).json()
+    permiso_id = next(
+        fila["id"] for fila in catalogo if fila["nombre"].strip().lower() == "permiso"
+    )
+
+    def crear(dia):
+        fecha = dia.isoformat()
+        return esperar(api.post(solicitudes, headers=empleado, json={
+            "tipo_solicitud_id": permiso_id,
+            "motivo": "Prueba de resolución",
+            "detalles": {"version": 1, "fecha_inicio": fecha, "fecha_fin": fecha},
+        }), 201).json()
+
+    dia = date.today() + timedelta(days=30)
+    primera = crear(dia)
+    ruta = f"{solicitudes}/{primera['id']}"
+    comentario = {"comentario": "Validado en la prueba"}
+    ausencia_id = None
+
+    try:
+        esperar(api.post(f"{ruta}/aprobar", headers=sur, json=comentario), 404)
+        esperar(api.post(f"{ruta}/aprobar", headers=asistente, json=comentario), 403)
+        esperar(api.post(f"{ruta}/rechazar", headers=empleado, json=comentario), 403)
+
+        aprobada = esperar(
+            api.post(f"{ruta}/aprobar", headers=norte, json=comentario), 200
+        ).json()
+        assert aprobada["estatus"] == "aprobada"
+        assert aprobada["resuelta_en"] is not None
+
+        filas = esperar(api.get(ausencias, headers=norte, params={
+            "usuario_id": primera["usuario_id"], "limite": 100,
+        }), 200).json()
+        vinculadas = [fila for fila in filas if fila["solicitud_id"] == primera["id"]]
+        assert len(vinculadas) == 1
+        ausencia_id = vinculadas[0]["id"]
+
+        repetida = esperar(api.post(f"{ruta}/aprobar", headers=norte, json={
+            "comentario": "Reintento con otro comentario",
+        }), 200).json()
+        assert repetida == aprobada
+        esperar(api.post(f"{ruta}/rechazar", headers=norte, json=comentario), 409)
+
+        segunda = crear(dia + timedelta(days=1))
+        ruta_segunda = f"{solicitudes}/{segunda['id']}"
+        rechazada = esperar(
+            api.post(f"{ruta_segunda}/rechazar", headers=norte, json=comentario), 200
+        ).json()
+        assert rechazada["estatus"] == "rechazada"
+
+        filas = esperar(api.get(ausencias, headers=norte, params={
+            "usuario_id": primera["usuario_id"], "limite": 100,
+        }), 200).json()
+        assert sum(fila["solicitud_id"] == primera["id"] for fila in filas) == 1
+        assert all(fila["solicitud_id"] != segunda["id"] for fila in filas)
+    finally:
+        if ausencia_id is not None:
+            esperar(api.delete(f"{ausencias}/{ausencia_id}", headers=norte), 204)
+
+
+def test_incidentes_ciclo_y_alcance(api, sesion_dummy):
+    from uuid import uuid4
+
+    ruta = "/api/v1/incidentes"
+    norte = sesion_dummy("responsable.norte")
+    sur = sesion_dummy("responsable.sur")
+    empleado = sesion_dummy("empleado.norte")
+    presidencia = sesion_dummy("presidente")
+
+    esperar(api.get(ruta), 401)
+    catalogo = esperar(
+        api.get("/api/v1/catalogos/tipos-incidente", headers=norte), 200
+    ).json()
+    assert catalogo, "Carga al menos un tipo de incidente en la base de pruebas"
+
+    cuerpo = {
+        "id": str(uuid4()),
+        "tipo_incidente_id": catalogo[0]["id"],
+        "titulo": "Incidente de prueba",
+        "descripcion": "Verificación de apertura, seguimiento y cierre",
+    }
+    esperar(api.post(ruta, headers=empleado, json=cuerpo), 403)
+    creado = esperar(api.post(ruta, headers=norte, json=cuerpo), 201).json()
+    assert creado["estatus"] == "abierto"
+    assert esperar(api.post(ruta, headers=norte, json=cuerpo), 200).json() == creado
+    esperar(api.post(ruta, headers=norte, json={
+        **cuerpo, "titulo": "Otro incidente",
+    }), 409)
+
+    detalle = f"{ruta}/{creado['id']}"
+    estado = f"{detalle}/estado"
+    esperar(api.get(detalle, headers=presidencia), 200)
+    esperar(api.get(detalle, headers=sur), 404)
+    esperar(api.get(detalle, headers=empleado), 403)
+    esperar(api.patch(estado, headers=sur, json={"estatus": "en_revision"}), 404)
+    esperar(api.patch(estado, headers=presidencia, json={"estatus": "en_revision"}), 403)
+
+    revision = esperar(api.patch(estado, headers=norte, json={
+        "estatus": "en_revision",
+    }), 200).json()
+    assert revision["resuelto_en"] is None
+
+    esperar(api.patch(estado, headers=norte, json={"estatus": "resuelto"}), 422)
+    cierre = {"estatus": "resuelto", "resolucion": "Revisión concluida"}
+    resuelto = esperar(api.patch(estado, headers=norte, json=cierre), 200).json()
+    assert resuelto["estatus"] == "resuelto"
+    assert resuelto["resuelto_en"] is not None
+    assert resuelto["resuelto_por_id"] == creado["reportado_por_id"]
+    assert esperar(api.patch(estado, headers=norte, json=cierre), 200).json() == resuelto
+    esperar(api.patch(estado, headers=norte, json={"estatus": "en_revision"}), 409)
+
+    filas = esperar(api.get(ruta, headers=norte, params={
+        "estatus": "resuelto",
+        "tipo_incidente_id": cuerpo["tipo_incidente_id"],
+    }), 200).json()
+    assert creado["id"] in {fila["id"] for fila in filas}
+    assert all(fila["estatus"] == "resuelto" for fila in filas)
+    assert all(fila["estancia_id"] == creado["estancia_id"] for fila in filas)
+
+
+BITACORAS = "/api/v1/bitacoras"
+
+
+def programar_turno_para_bitacora(api, responsable, usuario_id, inicio, fin):
+    return esperar(
+        api.post(ASISTENCIAS, headers=responsable, json={
+            "usuario_id": usuario_id,
+            "fecha": inicio.date().isoformat(),
+            "turno_manual": {
+                "nombre": "Prueba de bitácora",
+                "hora_inicio": inicio.strftime("%H:%M:%S"),
+                "hora_fin": fin.strftime("%H:%M:%S"),
+                "tolerancia_inicio": 0,
+                "tolerancia_fin": 0,
+            },
+        }),
+        201,
+    ).json()
+
+
+def test_bitacoras_ciclo_y_permisos(api, sesion_dummy):
+    from zoneinfo import ZoneInfo
+
+    norte = sesion_dummy("responsable.norte")
+    sur = sesion_dummy("responsable.sur")
+    presidente = sesion_dummy("presidente")
+    empleado = sesion_dummy("empleado.norte")
+
+    esperar(api.get(BITACORAS), 401)
+    esperar(api.get(BITACORAS, headers=empleado), 403)
+
+    catalogo = esperar(api.get("/api/v1/permisos", headers=norte), 200).json()
+    requeridos = {"bitacora.crear", "bitacora.editar"}
+    faltantes = requeridos - {fila["clave"] for fila in catalogo}
+    assert not faltantes, f"Faltan permisos en el catálogo: {sorted(faltantes)}"
+
+    datos = datos_alta("asistente")
+    alta = esperar(api.post(USUARIOS, headers=norte, json=datos), 201).json()
+    usuario = alta["usuario"]
+    ruta_usuario = f"{USUARIOS}/{usuario['id']}"
+    conceder_crear = f"{ruta_usuario}/permisos/bitacora.crear"
+    conceder_editar = f"{ruta_usuario}/permisos/bitacora.editar"
+
+    try:
+        asistente = iniciar_sesion(api, datos["correo"], alta["password_inicial"])
+        ahora = datetime.now(ZoneInfo("America/Monterrey"))
+        inicio = ahora.replace(minute=0, second=0, microsecond=0)
+        fin = inicio + timedelta(hours=2)
+        asistencia = programar_turno_para_bitacora(
+            api, norte, usuario["id"], inicio, fin
+        )
+        cuerpo = {
+            "id": str(uuid4()),
+            "asistencia_id": asistencia["id"],
+            "contenido": "Revisión de material completada.",
+        }
+        ruta = f"{BITACORAS}/{cuerpo['id']}"
+        cambios = {"titulo": "Entrega de turno", "contenido": "Material inventariado."}
+
+        esperar(api.post(BITACORAS, json=cuerpo), 401)
+        esperar(api.post(BITACORAS, headers=empleado, json=cuerpo), 403)
+        esperar(api.post(BITACORAS, headers=norte, json=cuerpo), 404)
+        esperar(api.post(BITACORAS, headers=asistente, json=cuerpo), 403)
+        esperar(api.get(BITACORAS, headers=asistente), 403)
+
+        esperar(api.put(conceder_crear, headers=norte), 204)
+
+        creada = esperar(api.post(BITACORAS, headers=asistente, json=cuerpo), 201).json()
+        assert creada["id"] == cuerpo["id"]
+        assert creada["asistencia_id"] == asistencia["id"]
+        assert creada["creado_por_id"] == usuario["id"]
+        assert creada["estancia_id"] == usuario["estancia_id"]
+        assert creada["titulo"] == f"Bitácora del {inicio:%d/%m/%Y}"
+
+        # Otro UUID comprueba la unicidad por asistencia.
+        esperar(api.post(BITACORAS, headers=asistente, json={
+            **cuerpo, "id": str(uuid4()),
+        }), 409)
+
+        for headers in (asistente, norte, presidente):
+            assert esperar(api.get(ruta, headers=headers), 200).json() == creada
+
+        propias = esperar(api.get(BITACORAS, headers=asistente), 200).json()
+        assert [fila["id"] for fila in propias] == [creada["id"]]
+
+        esperar(api.get(ruta), 401)
+        esperar(api.get(ruta, headers=sur), 404)
+        ajenas = esperar(api.get(BITACORAS, headers=sur), 200).json()
+        assert all(fila["estancia_id"] != usuario["estancia_id"] for fila in ajenas)
+        esperar(api.patch(ruta, headers=norte, json=cambios), 404)
+        esperar(api.patch(ruta, headers=asistente, json=cambios), 403)
+
+        esperar(api.delete(conceder_crear, headers=norte), 204)
+        esperar(api.get(BITACORAS, headers=asistente), 403)
+        esperar(api.get(ruta, headers=asistente), 403)
+        esperar(api.put(conceder_editar, headers=norte), 204)
+
+        esperar(api.get(BITACORAS, headers=asistente), 200)
+        esperar(api.get(ruta, headers=asistente), 200)
+        esperar(api.post(BITACORAS, headers=asistente, json=cuerpo), 403)
+
+        for invalido in ({}, {"titulo": None}, {"asistencia_id": asistencia["id"]}):
+            esperar(api.patch(ruta, headers=asistente, json=invalido), 422)
+
+        editada = esperar(api.patch(ruta, headers=asistente, json=cambios), 200).json()
+        assert editada == {**creada, **cambios}
+        assert esperar(api.get(ruta, headers=norte), 200).json() == editada
+    finally:
+        esperar(api.post(f"{ruta_usuario}/baja", headers=norte, json={
+            "causa": "Fin de prueba de bitácoras",
+        }), 204)
+
+
+def test_bitacoras_rechaza_creacion_antes_del_turno(api, sesion_dummy):
+    from zoneinfo import ZoneInfo
+
+    norte = sesion_dummy("responsable.norte")
+    perfil = esperar(api.get(f"{SESIONES}/actual", headers=norte), 200).json()
+
+    fecha = datetime.now(ZoneInfo("America/Monterrey")) + timedelta(days=14)
+    inicio = fecha.replace(hour=8, minute=0, second=0, microsecond=0)
+    asistencia = programar_turno_para_bitacora(
+        api, norte, perfil["id"], inicio, inicio + timedelta(minutes=1)
+    )
+
+    try:
+        rechazo = esperar(api.post(BITACORAS, headers=norte, json={
+            "asistencia_id": asistencia["id"],
+            "contenido": "El turno todavía no empieza.",
+        }), 409)
+        assert rechazo.json()["detail"] == "Fuera de la ventana para crear la bitácora"
+    finally:
+        esperar(api.request(
+            "DELETE",
+            f"{ASISTENCIAS}/{asistencia['id']}",
+            headers=norte,
+            json={"motivo": "Limpieza de prueba de bitácoras"},
+        ), 204)
+
+
+def test_reporte_relevo_seleccion_y_alcance(api, sesion_dummy):
+    from zoneinfo import ZoneInfo
+
+    norte = sesion_dummy("responsable.norte")
+    sur = sesion_dummy("responsable.sur")
+    presidente = sesion_dummy("presidente")
+    empleado = sesion_dummy("empleado.norte")
+
+    catalogo = esperar(
+        api.get("/api/v1/catalogos/tipos-incidente", headers=norte), 200
+    ).json()
+    tipo_id = next(
+        (fila["id"] for fila in catalogo if fila["nombre"] == "Falla de equipo"),
+        None,
+    )
+    assert tipo_id is not None, "Falta el tipo de incidente Falla de equipo"
+
+    datos = datos_alta("asistente")
+    alta = esperar(api.post(USUARIOS, headers=norte, json=datos), 201).json()
+    usuario = alta["usuario"]
+    usuario_id = usuario["id"]
+    estancia_id = usuario["estancia_id"]
+    ruta_usuario = f"{USUARIOS}/{usuario_id}"
+    ruta_relevo = f"/api/v1/estancias/{estancia_id}/reporte-relevo"
+    permiso_relevo = f"{ruta_usuario}/permisos/reporte_relevo.ver"
+
+    try:
+        asistente = iniciar_sesion(api, datos["correo"], alta["password_inicial"])
+        esperar(api.put(f"{ruta_usuario}/permisos/bitacora.crear", headers=norte), 204)
+
+        ahora = datetime.now(ZoneInfo("America/Monterrey"))
+        inicio_origen = ahora.replace(minute=0, second=0, microsecond=0)
+        # Los turnos son contiguos. El reporte se puede probar de inmediato.
+        fin_origen = (ahora + timedelta(minutes=20)).replace(microsecond=0)
+        origen = programar_turno_para_bitacora(
+            api, norte, usuario_id, inicio_origen, fin_origen
+        )
+        actual = programar_turno_para_bitacora(
+            api, norte, usuario_id, fin_origen, fin_origen + timedelta(hours=1)
+        )
+
+        bitacora = esperar(api.post(BITACORAS, headers=asistente, json={
+            "asistencia_id": origen["id"],
+            "titulo": "Relevo de prueba",
+            "contenido": "Se revisó el material del turno.",
+        }), 201).json()
+
+        def crear_incidente(headers, titulo):
+            return esperar(api.post("/api/v1/incidentes", headers=headers, json={
+                "tipo_incidente_id": tipo_id,
+                "titulo": titulo,
+                "descripcion": "Incidente de la prueba automática de relevo.",
+            }), 201).json()
+
+        incidente_norte = crear_incidente(norte, "Incidente del turno de Norte")
+        incidente_sur = crear_incidente(sur, "Incidente del turno de Sur")
+
+        params = {"asistencia_id": actual["id"]}
+
+        esperar(api.get(ruta_relevo, params=params), 401)
+        esperar(api.get(ruta_relevo, headers=empleado, params=params), 403)
+        esperar(api.get(ruta_relevo, headers=asistente, params=params), 403)
+        esperar(api.get(ruta_relevo, headers=sur, params=params), 404)
+        esperar(api.get(ruta_relevo, headers=norte), 422)
+
+        reporte = esperar(
+            api.get(ruta_relevo, headers=norte, params=params), 200
+        ).json()
+        assert reporte["estancia_id"] == estancia_id
+        assert reporte["actual"]["id"] == actual["id"]
+        assert reporte["origen"]["id"] == origen["id"]
+        assert reporte["origen"]["fin_programado"] == reporte["actual"]["inicio_programado"]
+        assert reporte["bitacora"]["id"] == bitacora["id"]
+        assert reporte["fecha_tareas"] == fin_origen.date().isoformat()
+        assert all(tarea["completado"] is False for tarea in reporte["tareas_pendientes"])
+
+        incidentes_ids = {fila["id"] for fila in reporte["incidentes"]}
+        assert incidente_norte["id"] in incidentes_ids
+        assert incidente_sur["id"] not in incidentes_ids
+
+        explicito = esperar(api.get(ruta_relevo, headers=norte, params={
+            **params, "asistencia_origen_id": origen["id"],
+        }), 200).json()
+        assert explicito["origen"]["id"] == reporte["origen"]["id"]
+        assert explicito["bitacora"]["id"] == bitacora["id"]
+
+        esperar(api.get(ruta_relevo, headers=norte, params={
+            **params, "asistencia_origen_id": actual["id"],
+        }), 404)
+
+        global_ = esperar(
+            api.get(ruta_relevo, headers=presidente, params=params), 200
+        ).json()
+        assert global_["bitacora"]["id"] == bitacora["id"]
+
+        esperar(api.put(permiso_relevo, headers=norte), 204)
+        delegado = esperar(
+            api.get(ruta_relevo, headers=asistente, params=params), 200
+        ).json()
+        assert delegado["bitacora"]["id"] == bitacora["id"]
+
+        perfil_sur = esperar(api.get(f"{SESIONES}/actual", headers=sur), 200).json()
+        ruta_sur = f"/api/v1/estancias/{perfil_sur['estancia_id']}/reporte-relevo"
+        esperar(api.get(ruta_sur, headers=asistente, params=params), 404)
+        esperar(api.get(ruta_sur, headers=presidente, params=params), 404)
+
+        esperar(api.delete(permiso_relevo, headers=norte), 204)
+        esperar(api.get(ruta_relevo, headers=asistente, params=params), 403)
+    finally:
+        esperar(api.post(f"{ruta_usuario}/baja", headers=norte, json={
+            "causa": "Fin de prueba de reporte de relevo",
+        }), 204)

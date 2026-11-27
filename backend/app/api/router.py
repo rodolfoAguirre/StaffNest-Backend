@@ -11,7 +11,10 @@ from app.api.routes.asistencias.turno_template import router as turno_router
 from app.api.routes.asistencias.asistencias import router as asistencias_router
 from app.api.routes.asistencias.ausencias import router as ausencias_router
 from app.api.routes.asistencias.marcas import router as marcas_router
-
+from app.api.routes.gestionOperativa.solicitudes import router as solicitudes_router
+from app.api.routes.gestionOperativa.incidentes import router as incidentes_router
+from app.api.routes.gestionOperativa.bitacoras import router as bitacoras_router
+from app.api.routes.gestionOperativa.reporte_relevo import router as reporte_relevo_router
 api_router = APIRouter()
 
 api_router.include_router(health_router)
@@ -35,6 +38,14 @@ api_router.include_router(asistencias_router)
 api_router.include_router(ausencias_router)
 
 api_router.include_router(marcas_router)
+
+api_router.include_router(solicitudes_router)
+
+api_router.include_router(incidentes_router)
+
+api_router.include_router(bitacoras_router)
+
+api_router.include_router(reporte_relevo_router)
 
 @api_router.get("/api/v1/ping", tags=["Pruebas"])
 def ping() -> dict[str, str]:
