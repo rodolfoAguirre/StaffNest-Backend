@@ -13,6 +13,7 @@ app = FastAPI(
 app.include_router(api_router)
 add_http_metrics(app)
 
+
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
