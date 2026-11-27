@@ -76,6 +76,7 @@ Los roles y las concesiones se consultan en la base de datos en cada operación.
 | Operación | `presidente` | `responsable` | `asistente` | `empleado` |
 | --- | --- | --- | --- | --- |
 | Consultar la propia sesión y cerrarla | Sí | Sí | Sí | Sí |
+| Consultar ausencias | Global | Usuarios de su estancia | Denegado | Solo propias |
 | Editar nombre, apellido y correo propios | Sí | Sí | Sí | Sí |
 | Listar y consultar usuarios | Todas las estancias | Su estancia | Denegado | Denegado |
 | Crear empleados | Denegado | Su estancia | Su estancia, con `usuario.crear` | Denegado |
@@ -154,6 +155,8 @@ Cada elemento del catálogo y de las concesiones contiene `clave` y `descripcion
 ```
 
 ## Resumen de endpoints
+
+Para el inventario completo y su estado de avance, consulta la [lista de endpoints y permisos](lista-de-endpoints-y-permisos.md#avance-por-endpoint).
 
 | Método | Ruta | Acceso | Respuesta exitosa |
 | --- | --- | --- | --- |
@@ -787,7 +790,7 @@ La capa de interfaz debe capturar los errores del cliente y aplicar el tratamien
 
 ### Asignaciones y datos de catálogo
 
-Los formularios de edición necesitan identificadores reales de salas, tipos de personal y turnos. El formulario de traslado necesita estancias activas. Las rutas actuales cubren sesiones, usuarios y permisos. La consulta HTTP de esos catálogos adicionales queda pendiente de implementación. Coordina con backend la provisión de estos datos para el entorno de integración.
+Los formularios de edición necesitan identificadores reales de salas, tipos de personal y turnos. El formulario de traslado necesita estancias activas. Las consultas de estancias, salas, catálogos y plantillas de turno ya están implementadas; consulta la lista de endpoints y permisos para sus rutas, alcance y estado.
 
 El catálogo de permisos se consulta con `GET /api/v1/permisos`. La creación de nuevas claves de catálogo y la preparación de la primera cuenta responsable requieren administración del entorno. El alta HTTP disponible crea empleados y asistentes.
 
@@ -805,3 +808,39 @@ Estas rutas se envían sin cuerpo ni parámetros declarados. `HEAD` devuelve enc
 Con el servidor local iniciado, abre Swagger UI y usa **Authorize** para introducir el token recibido del login. El esquema generado muestra los modelos y las rutas. Algunos errores de negocio y el `200` de reingreso se implementan en los handlers y requieren consultar esta guía además del esquema. [Swagger UI](http://127.0.0.1:8000/docs), [ReDoc](http://127.0.0.1:8000/redoc), [OpenAPI](http://127.0.0.1:8000/openapi.json)
 
 Las fuentes del contrato son el [registro de routers](../../backend/app/api/router.py), los handlers de [sesiones](../../backend/app/api/routes/acceso/sesiones.py), [usuarios](../../backend/app/api/routes/acceso/usuarios.py) y [permisos](../../backend/app/api/routes/acceso/permisos.py), y las [dependencias de autenticación](../../backend/app/dependencias.py).
+
+## Consulta y registro manual de asistencias
+
+`GET /api/v1/asistencias` y `GET /api/v1/asistencias/{asistencia_id}` permiten E sobre sus asistencias, R sobre su estancia, P global y A con `asistencia.ver` sobre su estancia. El permiso se consulta en cada solicitud. Un asistente sin permiso recibe `403`; el detalle fuera de su estancia devuelve `404`.
+
+`PATCH /api/v1/asistencias/{asistencia_id}` admite el registro manual por R o A con `asistencia.registrar`, sobre empleados de su estancia:
+
+```json
+{
+  "operacion": "registrar_marcas",
+  "entrada": "2026-11-26T14:00:00Z"
+}
+```
+
+Puede enviarse `entrada`, `salida` o ambas. Al menos una es obligatoria; las marcas no admiten `null`, deben incluir zona horaria y no pueden estar en el futuro. La salida requiere una entrada anterior o igual. Se guardan en UTC y se actualiza el estatus de entrada. No se exige motivo, código ni GPS para esta captura administrativa.
+
+Una marca ya existente puede reenviarse con el mismo valor; cambiarla devuelve `409`. La solicitud completa se valida antes de aplicar las marcas y los cambios se auditan. Las operaciones `reprogramar` y `corregir_marcas`, así como eliminar la asistencia, siguen siendo exclusivas de R. `corregir_marcas` conserva su motivo obligatorio y su ventana de hoy/ayer.
+
+Los permisos `asistencia.ver` y `asistencia.registrar` son independientes y se incorporan al catálogo mediante migración, sin concesiones automáticas. Esta implementación cubre consulta y captura manual; la sincronización offline, su contrato de autor y la prioridad entre marcas siguen pendientes.
+
+## Consulta de ausencias
+
+`GET /api/v1/ausencias` y `GET /api/v1/ausencias/{ausencia_id}` están implementados:
+
+| Rol | Alcance |
+|---|---|
+| Empleado | Exclusivamente sus propias ausencias. |
+| Responsable | Ausencias de usuarios de su estancia. |
+| Presidente | Todas las ausencias. |
+| Asistente | Sin acceso; devuelve `403`. |
+
+Ambas rutas requieren sesión válida. El listado admite `usuario_id`, `limite` (1–100, predeterminado 50) y `offset` (desde 0). El filtro nunca amplía el alcance: para E, filtrar por otro usuario devuelve una lista vacía. El detalle ajeno o inexistente devuelve `404`.
+
+La respuesta incluye `id`, `usuario_id`, `tipo` (`permiso` o `vacaciones`), `fecha_inicio`, `fecha_fin` y `solicitud_id` (puede ser `null`). El empleado solo consulta: crear, modificar y eliminar ausencias corresponde al responsable. La modificación y eliminación se limitan a ausencias que aún no han iniciado.
+
+El estado completo y el enlace a cada handler están en [Lista de endpoints y permisos](lista-de-endpoints-y-permisos.md#avance-por-endpoint). Los estados reflejan revisión de implementación, no ejecución de pruebas de integración.
