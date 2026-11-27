@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.sesion import Sesion
-from app.models.usuario import EstatusUsuario, Usuario
+from app.models.usuario import EstatusUsuario, Usuario, Rol
 
 
 JWT_ALGORITHM = "HS256"
@@ -103,3 +103,12 @@ def usuario_actual(identidad: IdentidadToken, db: Db) -> Usuario:
 
 
 UsuarioActual = Annotated[Usuario, Depends(usuario_actual)]
+
+
+def presidente_actual(usuario: UsuarioActual) -> Usuario:
+    if usuario.rol != Rol.presidente:
+        raise HTTPException(403, "Se requiere el rol de presidente")
+    return usuario
+
+
+PresidenteActual = Annotated[Usuario, Depends(presidente_actual)]
