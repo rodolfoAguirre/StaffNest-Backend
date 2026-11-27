@@ -21,7 +21,11 @@ from app.api.routes.presidencia.personal import router as presidencia_personal_r
 from app.api.routes.presidencia.reportes import router as presidencia_reportes_router
 from app.api.routes.presidencia.auditoria import router as presidencia_auditoria_router
 
+from app.api.routes.task_templates import router as task_templates_router
+
 api_router = APIRouter()
+
+api_router.include_router(task_templates_router)
 
 api_router.include_router(health_router)
 
