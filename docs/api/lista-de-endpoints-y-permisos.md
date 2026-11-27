@@ -8,7 +8,7 @@ Revisión de `main` al 26 de noviembre de 2026, commit [`002fafe`](https://githu
 
 **Estados:** Implementado = handler registrado y compatible con el alcance indicado; Necesita Actualizar = existe, pero falta parte del contrato documentado; Pendiente = sin handler registrado. Testeado se reserva para validación funcional confirmada; esta revisión de código no asigna ese estado.
 
-Actualización puntual del punto 4: se añadió `GET /task-templates` en esta rama. Los demás estados conservan la revisión indicada arriba.
+Actualización puntual del punto 4: se añadieron `GET /task-templates` y `POST /task-templates` en esta rama. Los demás estados conservan la revisión indicada arriba.
 
 ## Avance por endpoint
 
@@ -16,13 +16,13 @@ Cada combinación de método y ruta cuenta una vez, incluso cuando comparte fila
 
 | Estado | Endpoints |
 |---|---:|
-| Implementado | 41 |
+| Implementado | 42 |
 | Necesita Actualizar | 4 |
-| Pendiente | 45 |
+| Pendiente | 44 |
 | Testeado | 0 |
 | **Total definido** | **90** |
 
-Hay **45 de 90 endpoints con handler**; 41 cumplen el alcance indicado en esta revisión. El conteo excluye `/health`, `/api/v1/ping` y las rutas automáticas de FastAPI.
+Hay **46 de 90 endpoints con handler**; 42 cumplen el alcance indicado en esta revisión. El conteo excluye `/health`, `/api/v1/ping` y las rutas automáticas de FastAPI.
 
 
 ## 1. Sesión, cuenta, usuarios y permisos
@@ -81,8 +81,8 @@ Hay **45 de 90 endpoints con handler**; 41 cumplen el alcance indicado en esta r
 
 | Método y ruta | Qué hace | Roles permitidos y alcance | Estado |
 |---|---|---|---|
-| [`GET /task-templates`](../../backend/app/api/routes/task_templates.py) | Lista plantillas individuales de la estancia del usuario con ID, nombre y descripción. Devuelve una lista vacía si no hay plantillas. | R · A con `task_template.ver`, exclusivamente en su estancia. | Implementado |
-| `POST /task-templates` | Crea una plantilla de tarea. | R · A con `task_template.crear`. | Pendiente |
+| [`GET /task-templates`](../../backend/app/api/routes/tareas/task_templates.py) | Lista plantillas individuales de la estancia del usuario con ID, nombre y descripción. Devuelve una lista vacía si no hay plantillas. | R · A con `task_template.ver`, exclusivamente en su estancia. | Implementado |
+| [`POST /task-templates`](../../backend/app/api/routes/tareas/task_templates.py) | Crea una plantilla en la estancia del actor. Recibe nombre obligatorio (1–150 caracteres, sin espacios extremos) y descripción opcional. Devuelve 201; nombre duplicado globalmente devuelve 409. | R · A con `task_template.crear`, exclusivamente en su estancia. | Implementado |
 | `PATCH /task-templates/{id}` | Edita una plantilla de tarea. | R · A con `task_template.editar`. | Pendiente |
 | `DELETE /task-templates/{id}` | Elimina una plantilla de tarea. | R · A con `task_template.eliminar`. | Pendiente |
 | `GET /task-set-templates` · `GET /task-set-templates/{id}` | Lista conjuntos reutilizables o consulta uno con sus miembros en orden. | R · A con `task_set_template.ver`. | Pendiente |
