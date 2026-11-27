@@ -36,6 +36,9 @@ jobs:
       - name: Verificar Docker Compose
         run: docker compose version
 
+      - name: Generar secreto temporal de asistencia para las pruebas
+        run: echo "ASISTENCIA_CODE_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+
       - name: Validar Compose antes de arrancar
         run: docker compose -f compose.yaml -f compose.monitoring.yaml config --quiet
 
