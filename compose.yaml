@@ -1,26 +1,6 @@
+name: staffnest-backend
+
 services:
-  api:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-
-    container_name: staffnest-api
-
-    ports:
-      - "127.0.0.1:8000:8000"
-
-    environment:
-      POSTGRES_HOST: db
-      POSTGRES_PORT: "5432"
-      POSTGRES_DB: staffnest
-      POSTGRES_USER: staffnest
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}"
-      JWT_SECRET: "${JWT_SECRET:-}"
-      ENABLE_PROMETHEUS_METRICS: "${ENABLE_PROMETHEUS_METRICS:-false}"
-      ASISTENCIA_CODE_SECRET: ${ASISTENCIA_CODE_SECRET:?Falta ASISTENCIA_CODE_SECRET}
-
-    restart: unless-stopped
-
   db:
     image: postgres:17
     environment:
@@ -29,17 +9,101 @@ services:
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-
-  tunnel:
-    image: cloudflare/cloudflared:latest
-    user: "${CLOUDFLARED_UID:?Define CLOUDFLARED_UID en .env}"
-    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "staffnest", "-d", "staffnest"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
     restart: unless-stopped
-    volumes:
-      - ./cloudflared/config.yml:/etc/cloudflared/config.yml:ro,Z
-      - ./cloudflared/credentials.json:/etc/cloudflared/credentials.json:ro,Z
+
+  api:
+    build: ./backend
+    container_name: staffnest-api
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: staffnest
+      POSTGRES_USER: staffnest
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}"
+      JWT_SECRET: "${JWT_SECRET:-}"
+      ASISTENCIA_CODE_SECRET: "${ASISTENCIA_CODE_SECRET:?Define ASISTENCIA_CODE_SECRET en .env}"
+      ENABLE_PROMETHEUS_METRICS: "true"
     depends_on:
-      - api
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.2
+    user: "${CLOUDFLARED_UID:-65532}"
+    command: ["tunnel", "--no-autoupdate", "--config", "/etc/cloudflared/config.yml", "run"]
+    volumes:
+      - type: bind
+        source: ./infrastructure/cloudflared/config.yml
+        target: /etc/cloudflared/config.yml
+        read_only: true
+        bind:
+          create_host_path: false
+          selinux: Z
+      - type: bind
+        source: ${CLOUDFLARED_CREDENTIALS_FILE:-./infrastructure/cloudflared/credentials.json}
+        target: /etc/cloudflared/credentials.json
+        read_only: true
+        bind:
+          create_host_path: false
+          selinux: Z
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./infrastructure/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro,Z
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  grafana:
+    image: grafana/grafana:13.2.6
+    environment:
+      GF_SECURITY_ADMIN_USER: "${GRAFANA_ADMIN_USER:-admin}"
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:?Define GRAFANA_ADMIN_PASSWORD en .env privado}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infrastructure/grafana/provisioning:/etc/grafana/provisioning:ro,Z
+      - ./infrastructure/grafana/dashboards:/var/lib/grafana/dashboards:ro,Z
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
 
 volumes:
   postgres_data:
+    name: ${POSTGRES_VOLUME_NAME:-${COMPOSE_PROJECT_NAME}_postgres_data}
+  prometheus_data:
+    name: ${PROMETHEUS_VOLUME_NAME:-${COMPOSE_PROJECT_NAME}_prometheus_data}
+  grafana_data:
+    name: ${GRAFANA_VOLUME_NAME:-${COMPOSE_PROJECT_NAME}_grafana_data}
