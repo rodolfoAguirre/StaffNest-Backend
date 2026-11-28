@@ -3,7 +3,7 @@ from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -95,6 +95,72 @@ def crear_task_template(
             },
             request_id=str(uuid4()),
         ))
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        codigo = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+        if codigo == "23505":
+            raise HTTPException(409, "Ya existe una plantilla con ese nombre") from exc
+        raise
+    return respuesta
+
+
+class TaskTemplateEdicion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    nombre: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=150),
+    ] | None = None
+    descripcion: str | None = None
+
+    @model_validator(mode="after")
+    def validar_cambios(self):
+        if not self.model_fields_set:
+            raise ValueError("Indica al menos un campo")
+        if "nombre" in self.model_fields_set and self.nombre is None:
+            raise ValueError("El nombre no puede ser null")
+        return self
+
+
+@router.patch("/{id}", response_model=TaskTemplateLectura)
+def editar_task_template(
+    id: int, datos: TaskTemplateEdicion, usuario: UsuarioActual, db: Db
+) -> TaskTemplateLectura:
+    actor = actor_para_escritura(db, usuario.id)
+    autorizar_plantillas(db, actor, "task_template.editar")
+    plantilla = db.scalar(
+        select(TaskTemplate)
+        .where(TaskTemplate.id == id, TaskTemplate.estancia_id == actor.estancia_id)
+        .with_for_update()
+    )
+    if plantilla is None:
+        raise HTTPException(404, "Plantilla de tarea no encontrada")
+
+    anterior = TaskTemplateLectura.model_validate(plantilla)
+    for campo, valor in datos.model_dump(exclude_unset=True).items():
+        setattr(plantilla, campo, valor)
+    respuesta = TaskTemplateLectura.model_validate(plantilla)
+
+    try:
+        if anterior != respuesta:
+            db.add(Auditoria(
+                actor_usuario_id=actor.id,
+                actor_identificador=actor.correo,
+                operacion=OperacionAuditoria.update,
+                tabla=TaskTemplate.__tablename__,
+                clave_registro={"id": plantilla.id},
+                ocurrido_en=datetime.now(UTC).replace(tzinfo=None),
+                valores_anteriores={
+                    **anterior.model_dump(mode="json"),
+                    "estancia_id": actor.estancia_id,
+                },
+                valores_nuevos={
+                    **respuesta.model_dump(mode="json"),
+                    "estancia_id": actor.estancia_id,
+                },
+                request_id=str(uuid4()),
+            ))
         db.commit()
     except IntegrityError as exc:
         db.rollback()
