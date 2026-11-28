@@ -27,7 +27,11 @@ from app.api.routes.tareas.task_set_templates import router as task_set_template
 
 from app.api.routes.tareas.daily_task_sets import router as daily_task_sets_router
 
+from app.api.routes.tareas.asistencia_tasks import router as asistencia_tasks_router
+
 api_router = APIRouter()
+
+api_router.include_router(asistencia_tasks_router)
 
 api_router.include_router(daily_task_sets_router)
 
