@@ -8,7 +8,7 @@ Revisión de `main` al 26 de noviembre de 2026, commit [`002fafe`](https://githu
 
 **Estados:** Implementado = handler registrado y compatible con el alcance indicado; Necesita Actualizar = existe, pero falta parte del contrato documentado; Pendiente = sin handler registrado. Testeado se reserva para validación funcional confirmada; esta revisión de código no asigna ese estado.
 
-Actualización puntual del punto 4: CRUD de `task-templates` y consultas, creación, edición y eliminación de `task-set-templates` implementados en esta rama. Los demás estados conservan la revisión indicada arriba.
+Actualización puntual del punto 4: CRUD de `task-templates` y consultas, creación, edición y eliminación de `task-set-templates` implementados en esta rama. Se añadió la consulta de un conjunto diario por query id o fecha, unificando las dos rutas antes previstas. Los demás estados conservan la revisión indicada arriba.
 
 ## Avance por endpoint
 
@@ -16,13 +16,13 @@ Cada combinación de método y ruta cuenta una vez, incluso cuando comparte fila
 
 | Estado | Endpoints |
 |---|---:|
-| Implementado | 49 |
+| Implementado | 50 |
 | Necesita Actualizar | 4 |
-| Pendiente | 37 |
+| Pendiente | 35 |
 | Testeado | 0 |
-| **Total definido** | **90** |
+| **Total definido** | **89** |
 
-Hay **53 de 90 endpoints con handler**; 49 cumplen el alcance indicado en esta revisión. El conteo excluye `/health`, `/api/v1/ping` y las rutas automáticas de FastAPI.
+Hay **54 de 89 endpoints con handler**; 50 cumplen el alcance indicado en esta revisión. El conteo excluye `/health`, `/api/v1/ping` y las rutas automáticas de FastAPI.
 
 
 ## 1. Sesión, cuenta, usuarios y permisos
@@ -90,7 +90,7 @@ Hay **53 de 90 endpoints con handler**; 49 cumplen el alcance indicado en esta r
 | [`PATCH /task-set-templates/{id}`](../../backend/app/api/routes/tareas/task_set_templates.py) | Edita nombre, descripción y/o tipo; exige al menos un campo. Nombre de 1–150 caracteres sin espacios extremos; tipo general o especifico; solo descripción admite null. Devuelve 200 o 404 si no existe o es ajeno. Audita cambios efectivos, sin modificar miembros ni conjuntos diarios existentes. | R · A con `task_set_template.editar`, exclusivamente en su estancia. | Implementado |
 | `PUT /task-set-templates/{id}/miembros` | Guarda los miembros del conjunto y su orden. | R · A con `task_set_template.editar`. | Pendiente |
 | [`DELETE /task-set-templates/{id}`](../../backend/app/api/routes/tareas/task_set_templates.py) | Elimina el conjunto y sus asociaciones de miembros, conservando las plantillas individuales. Devuelve 204; 404 si no existe o es ajeno; 409 si tiene asistencias o conjuntos diarios asociados, sin aplicar cambios. Audita el conjunto y sus miembros anteriores. | R · A con `task_set_template.eliminar`, exclusivamente en su estancia. | Implementado |
-| `GET /daily-task-sets` · `GET /daily-task-sets/{id}` | Consulta conjuntos diarios y sus tareas. | E para hoy en su estancia · R para el historial de su estancia · A con `daily_task_set.ver` según P18 · P global según P25. | Pendiente |
+| [`GET /daily-task-sets`](../../backend/app/api/routes/tareas/daily_task_sets.py) | Consulta un conjunto con sus tareas ordenadas. Exige exactamente un query: id o fecha (YYYY-MM-DD). P debe indicar estancia_id al consultar por fecha; por ID es opcional. Acepta también barra final. Devuelve 422 para parámetros inválidos y 404 si no existe o está fuera del alcance. Sustituye la ruta /daily-task-sets/{id}. | E solo hoy en su estancia (America/Monterrey) · R para su estancia · A con `daily_task_set.ver` para su estancia · P global. | Implementado |
 | `POST /daily-task-sets` | Crea manualmente el conjunto de una fecha. | R · A con `daily_task_set.crear`. | Pendiente |
 | `PATCH /daily-task-sets/{id}` | Edita el conjunto diario dentro de las condiciones permitidas. | R · A con `daily_task_set.editar`. | Pendiente |
 | `GET /asistencias/{id}/tasks` | Consulta las tareas asignadas a un turno. | E para su propia asistencia según R03. P25 contempla que P vea las tareas dentro de `GET /asistencias/{id}`. El acceso administrativo a esta subruta queda por precisar. | Pendiente |
