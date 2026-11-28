@@ -408,3 +408,5 @@ Como convención de ejemplo, usa ramas `docs/`, `feat/` o `fix/` y mensajes de c
 
 1. Integrar las sesiones de PostgreSQL en las rutas que necesiten persistencia y agregar pruebas de integración de base de datos.
 2. Evaluar MinIO cuando exista una necesidad concreta de almacenamiento de objetos.
+
+
