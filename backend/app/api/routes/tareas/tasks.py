@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import Field
 from sqlalchemy import func, select
 
@@ -68,3 +68,59 @@ def crear_task(datos: TaskAlta, usuario: UsuarioActual, db: Db) -> TaskLectura:
     ))
     db.commit()
     return respuesta
+
+
+@router.delete("/{id}", status_code=204)
+def eliminar_task(id: int, usuario: UsuarioActual, db: Db) -> Response:
+    actor = actor_para_escritura(db, usuario.id)
+    autorizar_plantillas(db, actor, "task.eliminar")
+    # Bloquea primero el conjunto, igual que POST /tasks y PATCH del conjunto.
+    conjunto = db.scalar(
+        select(DailyTaskSet)
+        .where(
+            DailyTaskSet.id == select(Task.daily_task_set_id)
+            .where(Task.id == id, Task.asistencia_id.is_(None)).scalar_subquery(),
+            DailyTaskSet.estancia_id == actor.estancia_id,
+        )
+        .with_for_update()
+    )
+    if conjunto is None:
+        raise HTTPException(404, "Tarea de conjunto diario no encontrada")
+    tareas = list(db.scalars(
+        select(Task)
+        .where(Task.daily_task_set_id == conjunto.id)
+        .order_by(Task.orden, Task.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all())
+    tarea = next((t for t in tareas if t.id == id), None)
+    if tarea is None:
+        raise HTTPException(404, "Tarea de conjunto diario no encontrada")
+
+    request_id = str(uuid4())
+
+    def datos(t):
+        return {**TaskLectura.model_validate(t).model_dump(mode="json"), "asistencia_id": None}
+
+    def auditar(t, operacion, anterior, nuevo):
+        db.add(Auditoria(
+            actor_usuario_id=actor.id,
+            actor_identificador=actor.correo,
+            operacion=operacion,
+            tabla=Task.__tablename__,
+            clave_registro={"id": t.id},
+            ocurrido_en=datetime.now(UTC).replace(tzinfo=None),
+            valores_anteriores=anterior,
+            valores_nuevos=nuevo,
+            request_id=request_id,
+        ))
+
+    auditar(tarea, OperacionAuditoria.delete, datos(tarea), None)
+    db.delete(tarea)
+    for orden, restante in enumerate((t for t in tareas if t.id != id), start=1):
+        if restante.orden != orden:
+            anterior = datos(restante)
+            restante.orden = orden
+            auditar(restante, OperacionAuditoria.update, anterior, datos(restante))
+    db.commit()
+    return Response(status_code=204)

@@ -16,13 +16,13 @@ Cada combinación de método y ruta cuenta una vez, incluso cuando comparte fila
 
 | Estado | Endpoints |
 |---|---:|
-| Implementado | 54 |
+| Implementado | 55 |
 | Necesita Actualizar | 4 |
-| Pendiente | 31 |
+| Pendiente | 30 |
 | Testeado | 0 |
 | **Total definido** | **89** |
 
-Hay **58 de 89 endpoints con handler**; 54 cumplen el alcance indicado en esta revisión. El conteo excluye `/health`, `/api/v1/ping` y las rutas automáticas de FastAPI.
+Hay **59 de 89 endpoints con handler**; 55 cumplen el alcance indicado en esta revisión. El conteo excluye `/health`, `/api/v1/ping` y las rutas automáticas de FastAPI.
 
 
 ## 1. Sesión, cuenta, usuarios y permisos
@@ -96,7 +96,7 @@ Hay **58 de 89 endpoints con handler**; 54 cumplen el alcance indicado en esta r
 | [`GET /asistencias/{id}/tasks`](../../backend/app/api/routes/tareas/asistencia_tasks.py) | Consulta tareas ordenadas por orden e ID de una asistencia. Devuelve [] si no tiene tareas; 404 para asistencia inexistente o fuera del alcance; 403 para A sin permiso. | E solo asistencias cuyo usuario_id sea el propio · R en su estancia · A con `asistencias_tasks.ver` en su estancia · P global. | Implementado |
 | [`POST /tasks`](../../backend/app/api/routes/tareas/tasks.py) | Añade una tarea al final de un conjunto diario. Recibe daily_task_set_id y nombre (1–150 caracteres, sin espacios extremos), descripción opcional/null. Inicia no completada, sin sala ni plantilla; no admite asistencia_id. Devuelve 201 con la tarea o 404 para conjunto inexistente/ajeno. Audita el alta en la misma transacción. | R · A con `task.crear`, en su estancia. | Implementado |
 | `PATCH /tasks/{id}` | Edita el contenido o la sala de una tarea. | R · A con `task.editar`, siguiendo P21. | Pendiente |
-| `DELETE /tasks/{id}` | Elimina una tarea que cumpla las condiciones de P21. | R · A con `task.eliminar`. | Pendiente |
+| [`DELETE /tasks/{id}`](../../backend/app/api/routes/tareas/tasks.py) | Elimina cualquier tarea de un conjunto diario, incluso completada y sin restricción de fecha. Compacta el orden de las restantes y audita los cambios en una transacción. Devuelve 204 sin cuerpo; 404 si no existe, es de otra estancia o pertenece a una asistencia. | R · A con `task.eliminar`, exclusivamente en su estancia. | Implementado |
 | `PATCH /tasks/{id}/completado` | Marca o desmarca una tarea. | E para tareas de su propia asistencia durante el turno o tareas diarias de hoy en su estancia. | Pendiente |
 
 ## 5. Solicitudes, incidentes, bitácoras y relevo
