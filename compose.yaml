@@ -30,5 +30,16 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
 
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    user: "${CLOUDFLARED_UID:?Define CLOUDFLARED_UID en .env}"
+    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    restart: unless-stopped
+    volumes:
+      - ./cloudflared/config.yml:/etc/cloudflared/config.yml:ro,Z
+      - ./cloudflared/credentials.json:/etc/cloudflared/credentials.json:ro,Z
+    depends_on:
+      - api
+
 volumes:
   postgres_data:

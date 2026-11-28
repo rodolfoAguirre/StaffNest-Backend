@@ -13,6 +13,7 @@ dependencies = [
     "PyJWT>=2.10,<3",
     "argon2-cffi>=25.1,<26",
     "prometheus-client==0.26.0",
+    "prometheus-fastapi-instrumentator",
 ]
 
 [project.optional-dependencies]
