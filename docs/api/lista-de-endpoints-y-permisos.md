@@ -16,13 +16,13 @@ Cada combinación de método y ruta cuenta una vez, incluso cuando comparte fila
 
 | Estado | Endpoints |
 |---|---:|
-| Implementado | 53 |
+| Implementado | 54 |
 | Necesita Actualizar | 4 |
-| Pendiente | 32 |
+| Pendiente | 31 |
 | Testeado | 0 |
 | **Total definido** | **89** |
 
-Hay **57 de 89 endpoints con handler**; 53 cumplen el alcance indicado en esta revisión. El conteo excluye `/health`, `/api/v1/ping` y las rutas automáticas de FastAPI.
+Hay **58 de 89 endpoints con handler**; 54 cumplen el alcance indicado en esta revisión. El conteo excluye `/health`, `/api/v1/ping` y las rutas automáticas de FastAPI.
 
 
 ## 1. Sesión, cuenta, usuarios y permisos
@@ -94,7 +94,7 @@ Hay **57 de 89 endpoints con handler**; 53 cumplen el alcance indicado en esta r
 | [`POST /daily-task-sets`](../../backend/app/api/routes/tareas/daily_task_sets.py) | Crea un conjunto para fecha obligatoria (YYYY-MM-DD), con titulo y texto opcionales/null. task_set_template_id opcional: copia nombre, descripción y orden de sus tareas, inicialmente no completadas y sin sala; exige plantilla general de la misma estancia. Sin plantilla crea el conjunto vacío. Devuelve 201 con tareas; 409 si ya existe para estancia/fecha; 404 para plantilla ajena o inexistente; 422 para tipo no general. Alta y auditoría son atómicas. | R · A con `daily_task_set.crear`, exclusivamente en su estancia. | Implementado |
 | [`PATCH /daily-task-sets/{id}`](../../backend/app/api/routes/tareas/daily_task_sets.py) | Edita titulo/texto (admiten null), añade tareas mediante tareas_agregar [{nombre, descripcion?}] y elimina tareas mediante tareas_quitar [id]. Exige un cambio; rechaza IDs repetidos. Solo elimina tareas del propio conjunto (404 si alguna no pertenece). Añade al final y compacta el orden; nuevas tareas sin plantilla/sala y no completadas. No cambia fecha ni plantilla origen. Operación y auditoría atómicas; devuelve 200 con conjunto y tareas. Sin restricción temporal adicional definida. | R · A con `daily_task_set.editar`, exclusivamente en su estancia, incluyendo añadir/quitar tareas. | Implementado |
 | [`GET /asistencias/{id}/tasks`](../../backend/app/api/routes/tareas/asistencia_tasks.py) | Consulta tareas ordenadas por orden e ID de una asistencia. Devuelve [] si no tiene tareas; 404 para asistencia inexistente o fuera del alcance; 403 para A sin permiso. | E solo asistencias cuyo usuario_id sea el propio · R en su estancia · A con `asistencias_tasks.ver` en su estancia · P global. | Implementado |
-| `POST /tasks` | Agrega una tarea a un conjunto diario o una asistencia. | R · A con `task.crear`. Para tareas asignadas aplica la propuesta P21. | Pendiente |
+| [`POST /tasks`](../../backend/app/api/routes/tareas/tasks.py) | Añade una tarea al final de un conjunto diario. Recibe daily_task_set_id y nombre (1–150 caracteres, sin espacios extremos), descripción opcional/null. Inicia no completada, sin sala ni plantilla; no admite asistencia_id. Devuelve 201 con la tarea o 404 para conjunto inexistente/ajeno. Audita el alta en la misma transacción. | R · A con `task.crear`, en su estancia. | Implementado |
 | `PATCH /tasks/{id}` | Edita el contenido o la sala de una tarea. | R · A con `task.editar`, siguiendo P21. | Pendiente |
 | `DELETE /tasks/{id}` | Elimina una tarea que cumpla las condiciones de P21. | R · A con `task.eliminar`. | Pendiente |
 | `PATCH /tasks/{id}/completado` | Marca o desmarca una tarea. | E para tareas de su propia asistencia durante el turno o tareas diarias de hoy en su estancia. | Pendiente |
