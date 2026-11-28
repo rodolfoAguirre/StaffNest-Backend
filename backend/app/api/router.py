@@ -23,7 +23,11 @@ from app.api.routes.presidencia.auditoria import router as presidencia_auditoria
 
 from app.api.routes.tareas.task_templates import router as task_templates_router
 
+from app.api.routes.tareas.task_set_templates import router as task_set_templates_router
+
 api_router = APIRouter()
+
+api_router.include_router(task_set_templates_router)
 
 api_router.include_router(task_templates_router)
 
