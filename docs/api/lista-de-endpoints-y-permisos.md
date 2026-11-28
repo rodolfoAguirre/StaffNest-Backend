@@ -16,13 +16,13 @@ Cada combinación de método y ruta cuenta una vez, incluso cuando comparte fila
 
 | Estado | Endpoints |
 |---|---:|
-| Implementado | 55 |
+| Implementado | 56 |
 | Necesita Actualizar | 4 |
-| Pendiente | 30 |
+| Pendiente | 29 |
 | Testeado | 0 |
 | **Total definido** | **89** |
 
-Hay **59 de 89 endpoints con handler**; 55 cumplen el alcance indicado en esta revisión. El conteo excluye `/health`, `/api/v1/ping` y las rutas automáticas de FastAPI.
+Hay **60 de 89 endpoints con handler**; 56 cumplen el alcance indicado en esta revisión. El conteo excluye `/health`, `/api/v1/ping` y las rutas automáticas de FastAPI.
 
 
 ## 1. Sesión, cuenta, usuarios y permisos
@@ -97,7 +97,7 @@ Hay **59 de 89 endpoints con handler**; 55 cumplen el alcance indicado en esta r
 | [`POST /tasks`](../../backend/app/api/routes/tareas/tasks.py) | Añade una tarea al final de un conjunto diario. Recibe daily_task_set_id y nombre (1–150 caracteres, sin espacios extremos), descripción opcional/null. Inicia no completada, sin sala ni plantilla; no admite asistencia_id. Devuelve 201 con la tarea o 404 para conjunto inexistente/ajeno. Audita el alta en la misma transacción. | R · A con `task.crear`, en su estancia. | Implementado |
 | `PATCH /tasks/{id}` | Edita el contenido o la sala de una tarea. | R · A con `task.editar`, siguiendo P21. | Pendiente |
 | [`DELETE /tasks/{id}`](../../backend/app/api/routes/tareas/tasks.py) | Elimina cualquier tarea de un conjunto diario, incluso completada y sin restricción de fecha. Compacta el orden de las restantes y audita los cambios en una transacción. Devuelve 204 sin cuerpo; 404 si no existe, es de otra estancia o pertenece a una asistencia. | R · A con `task.eliminar`, exclusivamente en su estancia. | Implementado |
-| `PATCH /tasks/{id}/completado` | Marca o desmarca una tarea. | E para tareas de su propia asistencia durante el turno o tareas diarias de hoy en su estancia. | Pendiente |
+| [`PATCH /tasks/{id}/completado`](../../backend/app/api/routes/tareas/tasks.py) | Marca o desmarca una tarea con completado booleano obligatorio. Admite tareas de conjuntos diarios y asistencias de la misma estancia, sin restricción de propietario ni fecha. Devuelve 200 con la tarea; 404 si es inexistente o ajena. Audita cambios efectivos; reenviar el mismo valor no duplica auditoría. | R, A y E en su estancia, sin permiso adicional para A. P sin acceso. | Implementado |
 
 ## 5. Solicitudes, incidentes, bitácoras y relevo
 
