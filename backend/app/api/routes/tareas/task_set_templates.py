@@ -3,7 +3,7 @@ from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 from sqlalchemy import select
 
 from app.api.routes.acceso.usuarios import actor_para_escritura
@@ -127,5 +127,68 @@ def crear_task_set_template(
         },
         request_id=str(uuid4()),
     ))
+    db.commit()
+    return respuesta
+
+
+class TaskSetTemplateEdicion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    nombre: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=150),
+    ] | None = None
+    descripcion: str | None = None
+    tipo: TipoTaskSetTemplate | None = None
+
+    @model_validator(mode="after")
+    def validar_cambios(self):
+        if not self.model_fields_set:
+            raise ValueError("Indica al menos un campo")
+        for campo in ("nombre", "tipo"):
+            if campo in self.model_fields_set and getattr(self, campo) is None:
+                raise ValueError(f"{campo} no puede ser null")
+        return self
+
+
+@router.patch("/{id}", response_model=TaskSetTemplateLectura)
+def editar_task_set_template(
+    id: int, datos: TaskSetTemplateEdicion, usuario: UsuarioActual, db: Db
+) -> TaskSetTemplateLectura:
+    actor = actor_para_escritura(db, usuario.id)
+    autorizar_plantillas(db, actor, "task_set_template.editar")
+    conjunto = db.scalar(
+        select(TaskSetTemplate)
+        .where(
+            TaskSetTemplate.id == id,
+            TaskSetTemplate.estancia_id == actor.estancia_id,
+        )
+        .with_for_update()
+    )
+    if conjunto is None:
+        raise HTTPException(404, "Conjunto de plantillas no encontrado")
+
+    anterior = TaskSetTemplateLectura.model_validate(conjunto)
+    for campo, valor in datos.model_dump(exclude_unset=True).items():
+        setattr(conjunto, campo, valor)
+    respuesta = TaskSetTemplateLectura.model_validate(conjunto)
+    if anterior != respuesta:
+        db.add(Auditoria(
+            actor_usuario_id=actor.id,
+            actor_identificador=actor.correo,
+            operacion=OperacionAuditoria.update,
+            tabla=TaskSetTemplate.__tablename__,
+            clave_registro={"id": conjunto.id},
+            ocurrido_en=datetime.now(UTC).replace(tzinfo=None),
+            valores_anteriores={
+                **anterior.model_dump(mode="json"),
+                "estancia_id": actor.estancia_id,
+            },
+            valores_nuevos={
+                **respuesta.model_dump(mode="json"),
+                "estancia_id": actor.estancia_id,
+            },
+            request_id=str(uuid4()),
+        ))
     db.commit()
     return respuesta
