@@ -8,7 +8,7 @@ Revisión de `main` al 26 de noviembre de 2026, commit [`002fafe`](https://githu
 
 **Estados:** Implementado = handler registrado y compatible con el alcance indicado; Necesita Actualizar = existe, pero falta parte del contrato documentado; Pendiente = sin handler registrado. Testeado se reserva para validación funcional confirmada; esta revisión de código no asigna ese estado.
 
-Actualización puntual del punto 4: se añadieron `GET /task-templates`, `POST /task-templates` `PATCH /task-templates/{id}` y `DELETE /task-templates/{id}` y las dos consultas de `task-set-templates` en esta rama. Los demás estados conservan la revisión indicada arriba.
+Actualización puntual del punto 4: se añadieron `GET /task-templates`, `POST /task-templates` `PATCH /task-templates/{id}` y `DELETE /task-templates/{id}` y las dos consultas y `POST /task-set-templates` en esta rama. Los demás estados conservan la revisión indicada arriba.
 
 ## Avance por endpoint
 
@@ -16,13 +16,13 @@ Cada combinación de método y ruta cuenta una vez, incluso cuando comparte fila
 
 | Estado | Endpoints |
 |---|---:|
-| Implementado | 46 |
+| Implementado | 47 |
 | Necesita Actualizar | 4 |
-| Pendiente | 40 |
+| Pendiente | 39 |
 | Testeado | 0 |
 | **Total definido** | **90** |
 
-Hay **50 de 90 endpoints con handler**; 46 cumplen el alcance indicado en esta revisión. El conteo excluye `/health`, `/api/v1/ping` y las rutas automáticas de FastAPI.
+Hay **51 de 90 endpoints con handler**; 47 cumplen el alcance indicado en esta revisión. El conteo excluye `/health`, `/api/v1/ping` y las rutas automáticas de FastAPI.
 
 
 ## 1. Sesión, cuenta, usuarios y permisos
@@ -86,7 +86,7 @@ Hay **50 de 90 endpoints con handler**; 46 cumplen el alcance indicado en esta r
 | [`PATCH /task-templates/{id}`](../../backend/app/api/routes/tareas/task_templates.py) | Edita nombre y/o descripción; exige al menos un campo. Nombre de 1–150 caracteres, sin espacios extremos y no null; descripción admite null. Devuelve 200, 404 si no existe o es de otra estancia y 409 si el nombre ya existe globalmente. Audita cambios efectivos; no modifica tareas ya creadas. | R · A con `task_template.editar`, exclusivamente en su estancia. | Implementado |
 | [`DELETE /task-templates/{id}`](../../backend/app/api/routes/tareas/task_templates.py) | Elimina una plantilla sin referencias y registra auditoría. Devuelve 204 sin cuerpo; 404 si no existe o es de otra estancia; 409 si tiene tareas o conjuntos asociados. Conserva los registros relacionados. | R · A con `task_template.eliminar`, exclusivamente en su estancia. | Implementado |
 | [`GET /task-set-templates`](../../backend/app/api/routes/tareas/task_set_templates.py) · [`GET /task-set-templates/{id}`](../../backend/app/api/routes/tareas/task_set_templates.py) | Lista conjuntos con id, nombre, descripción y tipo; el detalle incluye miembros con task_template_id, nombre, descripción y orden, ordenados por orden e ID. Listas vacías devuelven []; detalle inexistente o ajeno devuelve 404. | R · A con `task_set_template.ver`, exclusivamente en su estancia. | Implementado |
-| `POST /task-set-templates` | Crea un conjunto reutilizable. | R · A con `task_set_template.crear`. | Pendiente |
+| [`POST /task-set-templates`](../../backend/app/api/routes/tareas/task_set_templates.py) | Crea un conjunto sin miembros en la estancia del actor y registra auditoría. Recibe nombre (1–150 caracteres, sin espacios extremos), tipo obligatorio (general o especifico) y descripción opcional/null. Devuelve 201 con id, nombre, descripción y tipo. Los miembros se gestionan mediante PUT /task-set-templates/{id}/miembros. | R · A con `task_set_template.crear`, exclusivamente en su estancia. | Implementado |
 | `PATCH /task-set-templates/{id}` | Edita los datos del conjunto. | R · A con `task_set_template.editar`. | Pendiente |
 | `PUT /task-set-templates/{id}/miembros` | Guarda los miembros del conjunto y su orden. | R · A con `task_set_template.editar`. | Pendiente |
 | `DELETE /task-set-templates/{id}` | Elimina el conjunto reutilizable. | R · A con `task_set_template.eliminar`. | Pendiente |
