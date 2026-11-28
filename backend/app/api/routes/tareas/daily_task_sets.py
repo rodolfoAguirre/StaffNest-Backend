@@ -4,7 +4,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -200,4 +200,129 @@ def crear_daily_task_set(
         if codigo == "23505":
             raise HTTPException(409, "Ya existe un conjunto diario para esa estancia y fecha") from exc
         raise
+    return respuesta
+
+
+class TareaDiariaAlta(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    nombre: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
+    descripcion: str | None = None
+
+
+class DailyTaskSetEdicion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    titulo: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)] | None = None
+    texto: str | None = None
+    tareas_agregar: list[TareaDiariaAlta] = Field(default_factory=list)
+    tareas_quitar: list[Annotated[int, Field(strict=True, ge=1, le=2_147_483_647)]] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validar_cambios(self):
+        if not ({"titulo", "texto"} & self.model_fields_set or self.tareas_agregar or self.tareas_quitar):
+            raise ValueError("Indica al menos un cambio")
+        if len(self.tareas_quitar) != len(set(self.tareas_quitar)):
+            raise ValueError("No repitas IDs en tareas_quitar")
+        return self
+
+
+@router.patch("/{id}", response_model=DailyTaskSetLectura)
+def editar_daily_task_set(
+    id: int, datos: DailyTaskSetEdicion, usuario: UsuarioActual, db: Db
+) -> DailyTaskSetLectura:
+    actor = actor_para_escritura(db, usuario.id)
+    autorizar_plantillas(db, actor, "daily_task_set.editar")
+    conjunto = db.scalar(
+        select(DailyTaskSet)
+        .where(DailyTaskSet.id == id, DailyTaskSet.estancia_id == actor.estancia_id)
+        .with_for_update()
+    )
+    if conjunto is None:
+        raise HTTPException(404, "Conjunto diario no encontrado")
+    tareas = list(db.scalars(
+        select(Task)
+        .where(Task.daily_task_set_id == conjunto.id)
+        .order_by(Task.orden, Task.id)
+        .with_for_update()
+    ).all())
+    quitar = set(datos.tareas_quitar)
+    if not quitar.issubset({t.id for t in tareas}):
+        raise HTTPException(404, "Alguna tarea no pertenece al conjunto diario")
+
+    request_id = str(uuid4())
+
+    def auditar(tabla, clave, operacion, anterior, nuevo):
+        db.add(Auditoria(
+            actor_usuario_id=actor.id,
+            actor_identificador=actor.correo,
+            operacion=operacion,
+            tabla=tabla,
+            clave_registro={"id": clave},
+            ocurrido_en=datetime.now(UTC).replace(tzinfo=None),
+            valores_anteriores=anterior,
+            valores_nuevos=nuevo,
+            request_id=request_id,
+        ))
+
+    def datos_tarea(tarea):
+        return {
+            **TareaDiariaLectura.model_validate(tarea).model_dump(mode="json"),
+            "daily_task_set_id": conjunto.id,
+            "asistencia_id": None,
+        }
+
+    anteriores = {"titulo": conjunto.titulo, "texto": conjunto.texto}
+    for campo in ("titulo", "texto"):
+        if campo in datos.model_fields_set:
+            setattr(conjunto, campo, getattr(datos, campo))
+    nuevos = {"titulo": conjunto.titulo, "texto": conjunto.texto}
+    if anteriores != nuevos:
+        auditar(DailyTaskSet.__tablename__, conjunto.id, OperacionAuditoria.update,
+                anteriores, nuevos)
+
+    restantes = []
+    for tarea in tareas:
+        if tarea.id in quitar:
+            auditar(Task.__tablename__, tarea.id, OperacionAuditoria.delete,
+                    datos_tarea(tarea), None)
+            db.delete(tarea)
+        else:
+            restantes.append(tarea)
+
+    # Conserva el orden relativo y elimina los huecos tras quitar tareas.
+    for orden, tarea in enumerate(restantes, start=1):
+        if tarea.orden != orden:
+            anterior = datos_tarea(tarea)
+            tarea.orden = orden
+            auditar(Task.__tablename__, tarea.id, OperacionAuditoria.update,
+                    anterior, datos_tarea(tarea))
+
+    nuevas = []
+    for datos_tarea_nueva in datos.tareas_agregar:
+        tarea = Task(
+            daily_task_set_id=conjunto.id,
+            asistencia_id=None,
+            task_template_id=None,
+            sala_id=None,
+            orden=len(restantes) + len(nuevas) + 1,
+            completado=False,
+            **datos_tarea_nueva.model_dump(),
+        )
+        db.add(tarea)
+        nuevas.append(tarea)
+    db.flush()
+    for tarea in nuevas:
+        auditar(Task.__tablename__, tarea.id, OperacionAuditoria.insert,
+                None, datos_tarea(tarea))
+    respuesta = DailyTaskSetLectura(
+        id=conjunto.id,
+        estancia_id=conjunto.estancia_id,
+        task_set_template_id=conjunto.task_set_template_id,
+        fecha=conjunto.fecha,
+        titulo=conjunto.titulo,
+        texto=conjunto.texto,
+        tareas=[TareaDiariaLectura.model_validate(t) for t in restantes + nuevas],
+    )
+    db.commit()
     return respuesta
