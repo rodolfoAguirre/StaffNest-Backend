@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -169,3 +169,46 @@ def editar_task_template(
             raise HTTPException(409, "Ya existe una plantilla con ese nombre") from exc
         raise
     return respuesta
+
+
+@router.delete("/{id}", status_code=204)
+def eliminar_task_template(id: int, usuario: UsuarioActual, db: Db) -> Response:
+    actor = actor_para_escritura(db, usuario.id)
+    autorizar_plantillas(db, actor, "task_template.eliminar")
+    plantilla = db.scalar(
+        select(TaskTemplate)
+        .where(TaskTemplate.id == id, TaskTemplate.estancia_id == actor.estancia_id)
+        .with_for_update()
+    )
+    if plantilla is None:
+        raise HTTPException(404, "Plantilla de tarea no encontrada")
+
+    anteriores = {
+        **TaskTemplateLectura.model_validate(plantilla).model_dump(mode="json"),
+        "estancia_id": actor.estancia_id,
+    }
+    try:
+        db.delete(plantilla)
+        # Las claves foráneas impiden eliminar plantillas que siguen en uso.
+        db.flush()
+        db.add(Auditoria(
+            actor_usuario_id=actor.id,
+            actor_identificador=actor.correo,
+            operacion=OperacionAuditoria.delete,
+            tabla=TaskTemplate.__tablename__,
+            clave_registro={"id": plantilla.id},
+            ocurrido_en=datetime.now(UTC).replace(tzinfo=None),
+            valores_anteriores=anteriores,
+            valores_nuevos=None,
+            request_id=str(uuid4()),
+        ))
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        codigo = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+        if codigo == "23503":
+            raise HTTPException(
+                409, "La plantilla tiene tareas o conjuntos de plantillas asociados"
+            ) from exc
+        raise
+    return Response(status_code=204)
