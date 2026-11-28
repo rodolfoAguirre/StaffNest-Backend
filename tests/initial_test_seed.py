@@ -132,6 +132,8 @@ PERMISOS = [['asistencia.crear', 'Programar asistencias'],
  ['usuario.modificar',
   'Modificar nombre, apellido, tipo de personal, estatus, sala y turno predeterminado de empleados '
   'y asistentes de la estancia']]
+PERMISOS.append(['asistencias_tasks.ver', 'Consultar tareas de asistencias de la estancia'])
+
 CATALOGOS = {
     "tipo_personal": ["Maestra", "Cocina", "Limpieza", "Administración"],
     "tipo_solicitud": [

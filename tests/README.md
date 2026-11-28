@@ -20,7 +20,7 @@ Solicita y confirma una contraseña común para las cuentas **nuevas**. Cada con
 | `tipo_personal` | Maestra, Cocina, Limpieza y Administración. |
 | `tipo_solicitud` | Permiso, Vacaciones, Salida anticipada, Aclaración de retraso y Cambio de turno. |
 | `tipo_incidente` | Falta de personal, Conducta del personal, Seguridad, Infraestructura y Otro. |
-| `permiso` | Completa las 37 claves del documento de endpoints; conserva las que ya insertaron las migraciones. |
+| `permiso` | Completa las 38 claves del documento de endpoints; conserva las que ya insertaron las migraciones. |
 
 Los usuarios no reciben sala, tipo de personal ni turno predeterminado: esos campos quedan en `NULL`. Presidencia también tiene `estancia_id = NULL`. El asistente no recibe concesiones automáticas en `usuario_permiso`.
 

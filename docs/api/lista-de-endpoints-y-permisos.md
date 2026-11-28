@@ -8,19 +8,21 @@ Revisión de `main` al 26 de noviembre de 2026, commit [`002fafe`](https://githu
 
 **Estados:** Implementado = handler registrado y compatible con el alcance indicado; Necesita Actualizar = existe, pero falta parte del contrato documentado; Pendiente = sin handler registrado. Testeado se reserva para validación funcional confirmada; esta revisión de código no asigna ese estado.
 
+Actualización puntual del punto 4: CRUD de `task-templates` y consultas, creación, edición y eliminación de `task-set-templates` implementados en esta rama. Se añadió la consulta de un conjunto diario por query id o fecha, unificando las dos rutas antes previstas. Los demás estados conservan la revisión indicada arriba.
+
 ## Avance por endpoint
 
 Cada combinación de método y ruta cuenta una vez, incluso cuando comparte fila con otras rutas.
 
 | Estado | Endpoints |
 |---|---:|
-| Implementado | 40 |
+| Implementado | 56 |
 | Necesita Actualizar | 4 |
-| Pendiente | 46 |
+| Pendiente | 29 |
 | Testeado | 0 |
-| **Total definido** | **90** |
+| **Total definido** | **89** |
 
-Hay **44 de 90 endpoints con handler**; 40 cumplen el alcance indicado en esta revisión. El conteo excluye `/health`, `/api/v1/ping` y las rutas automáticas de FastAPI.
+Hay **60 de 89 endpoints con handler**; 56 cumplen el alcance indicado en esta revisión. El conteo excluye `/health`, `/api/v1/ping` y las rutas automáticas de FastAPI.
 
 
 ## 1. Sesión, cuenta, usuarios y permisos
@@ -79,23 +81,23 @@ Hay **44 de 90 endpoints con handler**; 40 cumplen el alcance indicado en esta r
 
 | Método y ruta | Qué hace | Roles permitidos y alcance | Estado |
 |---|---|---|---|
-| `GET /task-templates` | Lista plantillas individuales con ID, nombre y descripción. | R · A con `task_template.ver`. | Pendiente |
-| `POST /task-templates` | Crea una plantilla de tarea. | R · A con `task_template.crear`. | Pendiente |
-| `PATCH /task-templates/{id}` | Edita una plantilla de tarea. | R · A con `task_template.editar`. | Pendiente |
-| `DELETE /task-templates/{id}` | Elimina una plantilla de tarea. | R · A con `task_template.eliminar`. | Pendiente |
-| `GET /task-set-templates` · `GET /task-set-templates/{id}` | Lista conjuntos reutilizables o consulta uno con sus miembros en orden. | R · A con `task_set_template.ver`. | Pendiente |
-| `POST /task-set-templates` | Crea un conjunto reutilizable. | R · A con `task_set_template.crear`. | Pendiente |
-| `PATCH /task-set-templates/{id}` | Edita los datos del conjunto. | R · A con `task_set_template.editar`. | Pendiente |
+| [`GET /task-templates`](../../backend/app/api/routes/tareas/task_templates.py) | Lista plantillas individuales de la estancia del usuario con ID, nombre y descripción. Devuelve una lista vacía si no hay plantillas. | R · A con `task_template.ver`, exclusivamente en su estancia. | Implementado |
+| [`POST /task-templates`](../../backend/app/api/routes/tareas/task_templates.py) | Crea una plantilla en la estancia del actor. Recibe nombre obligatorio (1–150 caracteres, sin espacios extremos) y descripción opcional. Devuelve 201; nombre duplicado globalmente devuelve 409. | R · A con `task_template.crear`, exclusivamente en su estancia. | Implementado |
+| [`PATCH /task-templates/{id}`](../../backend/app/api/routes/tareas/task_templates.py) | Edita nombre y/o descripción; exige al menos un campo. Nombre de 1–150 caracteres, sin espacios extremos y no null; descripción admite null. Devuelve 200, 404 si no existe o es de otra estancia y 409 si el nombre ya existe globalmente. Audita cambios efectivos; no modifica tareas ya creadas. | R · A con `task_template.editar`, exclusivamente en su estancia. | Implementado |
+| [`DELETE /task-templates/{id}`](../../backend/app/api/routes/tareas/task_templates.py) | Elimina una plantilla sin referencias y registra auditoría. Devuelve 204 sin cuerpo; 404 si no existe o es de otra estancia; 409 si tiene tareas o conjuntos asociados. Conserva los registros relacionados. | R · A con `task_template.eliminar`, exclusivamente en su estancia. | Implementado |
+| [`GET /task-set-templates`](../../backend/app/api/routes/tareas/task_set_templates.py) · [`GET /task-set-templates/{id}`](../../backend/app/api/routes/tareas/task_set_templates.py) | Lista conjuntos con id, nombre, descripción y tipo; el detalle incluye miembros con task_template_id, nombre, descripción y orden, ordenados por orden e ID. Listas vacías devuelven []; detalle inexistente o ajeno devuelve 404. | R · A con `task_set_template.ver`, exclusivamente en su estancia. | Implementado |
+| [`POST /task-set-templates`](../../backend/app/api/routes/tareas/task_set_templates.py) | Crea un conjunto sin miembros en la estancia del actor y registra auditoría. Recibe nombre (1–150 caracteres, sin espacios extremos), tipo obligatorio (general o especifico) y descripción opcional/null. Devuelve 201 con id, nombre, descripción y tipo. Los miembros se gestionan mediante PUT /task-set-templates/{id}/miembros. | R · A con `task_set_template.crear`, exclusivamente en su estancia. | Implementado |
+| [`PATCH /task-set-templates/{id}`](../../backend/app/api/routes/tareas/task_set_templates.py) | Edita nombre, descripción y/o tipo; exige al menos un campo. Nombre de 1–150 caracteres sin espacios extremos; tipo general o especifico; solo descripción admite null. Devuelve 200 o 404 si no existe o es ajeno. Audita cambios efectivos, sin modificar miembros ni conjuntos diarios existentes. | R · A con `task_set_template.editar`, exclusivamente en su estancia. | Implementado |
 | `PUT /task-set-templates/{id}/miembros` | Guarda los miembros del conjunto y su orden. | R · A con `task_set_template.editar`. | Pendiente |
-| `DELETE /task-set-templates/{id}` | Elimina el conjunto reutilizable. | R · A con `task_set_template.eliminar`. | Pendiente |
-| `GET /daily-task-sets` · `GET /daily-task-sets/{id}` | Consulta conjuntos diarios y sus tareas. | E para hoy en su estancia · R para el historial de su estancia · A con `daily_task_set.ver` según P18 · P global según P25. | Pendiente |
-| `POST /daily-task-sets` | Crea manualmente el conjunto de una fecha. | R · A con `daily_task_set.crear`. | Pendiente |
-| `PATCH /daily-task-sets/{id}` | Edita el conjunto diario dentro de las condiciones permitidas. | R · A con `daily_task_set.editar`. | Pendiente |
-| `GET /asistencias/{id}/tasks` | Consulta las tareas asignadas a un turno. | E para su propia asistencia según R03. P25 contempla que P vea las tareas dentro de `GET /asistencias/{id}`. El acceso administrativo a esta subruta queda por precisar. | Pendiente |
-| `POST /tasks` | Agrega una tarea a un conjunto diario o una asistencia. | R · A con `task.crear`. Para tareas asignadas aplica la propuesta P21. | Pendiente |
+| [`DELETE /task-set-templates/{id}`](../../backend/app/api/routes/tareas/task_set_templates.py) | Elimina el conjunto y sus asociaciones de miembros, conservando las plantillas individuales. Devuelve 204; 404 si no existe o es ajeno; 409 si tiene asistencias o conjuntos diarios asociados, sin aplicar cambios. Audita el conjunto y sus miembros anteriores. | R · A con `task_set_template.eliminar`, exclusivamente en su estancia. | Implementado |
+| [`GET /daily-task-sets`](../../backend/app/api/routes/tareas/daily_task_sets.py) | Consulta un conjunto con sus tareas ordenadas. Exige exactamente un query: id o fecha (YYYY-MM-DD). P debe indicar estancia_id al consultar por fecha; por ID es opcional. Acepta también barra final. Devuelve 422 para parámetros inválidos y 404 si no existe o está fuera del alcance. Sustituye la ruta /daily-task-sets/{id}. | E solo hoy en su estancia (America/Monterrey) · R para su estancia · A con `daily_task_set.ver` para su estancia · P global. | Implementado |
+| [`POST /daily-task-sets`](../../backend/app/api/routes/tareas/daily_task_sets.py) | Crea un conjunto para fecha obligatoria (YYYY-MM-DD), con titulo y texto opcionales/null. task_set_template_id opcional: copia nombre, descripción y orden de sus tareas, inicialmente no completadas y sin sala; exige plantilla general de la misma estancia. Sin plantilla crea el conjunto vacío. Devuelve 201 con tareas; 409 si ya existe para estancia/fecha; 404 para plantilla ajena o inexistente; 422 para tipo no general. Alta y auditoría son atómicas. | R · A con `daily_task_set.crear`, exclusivamente en su estancia. | Implementado |
+| [`PATCH /daily-task-sets/{id}`](../../backend/app/api/routes/tareas/daily_task_sets.py) | Edita titulo/texto (admiten null), añade tareas mediante tareas_agregar [{nombre, descripcion?}] y elimina tareas mediante tareas_quitar [id]. Exige un cambio; rechaza IDs repetidos. Solo elimina tareas del propio conjunto (404 si alguna no pertenece). Añade al final y compacta el orden; nuevas tareas sin plantilla/sala y no completadas. No cambia fecha ni plantilla origen. Operación y auditoría atómicas; devuelve 200 con conjunto y tareas. Sin restricción temporal adicional definida. | R · A con `daily_task_set.editar`, exclusivamente en su estancia, incluyendo añadir/quitar tareas. | Implementado |
+| [`GET /asistencias/{id}/tasks`](../../backend/app/api/routes/tareas/asistencia_tasks.py) | Consulta tareas ordenadas por orden e ID de una asistencia. Devuelve [] si no tiene tareas; 404 para asistencia inexistente o fuera del alcance; 403 para A sin permiso. | E solo asistencias cuyo usuario_id sea el propio · R en su estancia · A con `asistencias_tasks.ver` en su estancia · P global. | Implementado |
+| [`POST /tasks`](../../backend/app/api/routes/tareas/tasks.py) | Añade una tarea al final de un conjunto diario. Recibe daily_task_set_id y nombre (1–150 caracteres, sin espacios extremos), descripción opcional/null. Inicia no completada, sin sala ni plantilla; no admite asistencia_id. Devuelve 201 con la tarea o 404 para conjunto inexistente/ajeno. Audita el alta en la misma transacción. | R · A con `task.crear`, en su estancia. | Implementado |
 | `PATCH /tasks/{id}` | Edita el contenido o la sala de una tarea. | R · A con `task.editar`, siguiendo P21. | Pendiente |
-| `DELETE /tasks/{id}` | Elimina una tarea que cumpla las condiciones de P21. | R · A con `task.eliminar`. | Pendiente |
-| `PATCH /tasks/{id}/completado` | Marca o desmarca una tarea. | E para tareas de su propia asistencia durante el turno o tareas diarias de hoy en su estancia. | Pendiente |
+| [`DELETE /tasks/{id}`](../../backend/app/api/routes/tareas/tasks.py) | Elimina cualquier tarea de un conjunto diario, incluso completada y sin restricción de fecha. Compacta el orden de las restantes y audita los cambios en una transacción. Devuelve 204 sin cuerpo; 404 si no existe, es de otra estancia o pertenece a una asistencia. | R · A con `task.eliminar`, exclusivamente en su estancia. | Implementado |
+| [`PATCH /tasks/{id}/completado`](../../backend/app/api/routes/tareas/tasks.py) | Marca o desmarca una tarea con completado booleano obligatorio. Admite tareas de conjuntos diarios y asistencias de la misma estancia, sin restricción de propietario ni fecha. Devuelve 200 con la tarea; 404 si es inexistente o ajena. Audita cambios efectivos; reenviar el mismo valor no duplica auditoría. | R, A y E en su estancia, sin permiso adicional para A. P sin acceso. | Implementado |
 
 ## 5. Solicitudes, incidentes, bitácoras y relevo
 
@@ -134,6 +136,7 @@ Para las marcas de entrada/salida, `PATCH /asistencias/{id}` y `POST /bitacoras`
 
 | Clave | Descripción |
 |---|---|
+| `asistencias_tasks.ver` | Consultar tareas de asistencias de la estancia |
 | `asistencia.crear` | Programar asistencias |
 | `asistencia.registrar` | Registrar manualmente entradas y salidas de empleados de la estancia mediante `PATCH /asistencias/{id}` |
 | `asistencia.ver` | Consultar turnos asignados y asistencias del personal de la estancia |

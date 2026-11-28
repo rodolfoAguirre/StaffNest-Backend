@@ -21,7 +21,27 @@ from app.api.routes.presidencia.personal import router as presidencia_personal_r
 from app.api.routes.presidencia.reportes import router as presidencia_reportes_router
 from app.api.routes.presidencia.auditoria import router as presidencia_auditoria_router
 
+from app.api.routes.tareas.task_templates import router as task_templates_router
+
+from app.api.routes.tareas.task_set_templates import router as task_set_templates_router
+
+from app.api.routes.tareas.daily_task_sets import router as daily_task_sets_router
+
+from app.api.routes.tareas.asistencia_tasks import router as asistencia_tasks_router
+
+from app.api.routes.tareas.tasks import router as tasks_router
+
 api_router = APIRouter()
+
+api_router.include_router(tasks_router)
+
+api_router.include_router(asistencia_tasks_router)
+
+api_router.include_router(daily_task_sets_router)
+
+api_router.include_router(task_set_templates_router)
+
+api_router.include_router(task_templates_router)
 
 api_router.include_router(health_router)
 
