@@ -8,7 +8,7 @@ Revisión de `main` al 26 de noviembre de 2026, commit [`002fafe`](https://githu
 
 **Estados:** Implementado = handler registrado y compatible con el alcance indicado; Necesita Actualizar = existe, pero falta parte del contrato documentado; Pendiente = sin handler registrado. Testeado se reserva para validación funcional confirmada; esta revisión de código no asigna ese estado.
 
-Actualización puntual del punto 4: CRUD de `task-templates` y consultas, creación y edición de `task-set-templates` implementados en esta rama. Los demás estados conservan la revisión indicada arriba.
+Actualización puntual del punto 4: CRUD de `task-templates` y consultas, creación, edición y eliminación de `task-set-templates` implementados en esta rama. Los demás estados conservan la revisión indicada arriba.
 
 ## Avance por endpoint
 
@@ -16,13 +16,13 @@ Cada combinación de método y ruta cuenta una vez, incluso cuando comparte fila
 
 | Estado | Endpoints |
 |---|---:|
-| Implementado | 48 |
+| Implementado | 49 |
 | Necesita Actualizar | 4 |
-| Pendiente | 38 |
+| Pendiente | 37 |
 | Testeado | 0 |
 | **Total definido** | **90** |
 
-Hay **52 de 90 endpoints con handler**; 48 cumplen el alcance indicado en esta revisión. El conteo excluye `/health`, `/api/v1/ping` y las rutas automáticas de FastAPI.
+Hay **53 de 90 endpoints con handler**; 49 cumplen el alcance indicado en esta revisión. El conteo excluye `/health`, `/api/v1/ping` y las rutas automáticas de FastAPI.
 
 
 ## 1. Sesión, cuenta, usuarios y permisos
@@ -89,7 +89,7 @@ Hay **52 de 90 endpoints con handler**; 48 cumplen el alcance indicado en esta r
 | [`POST /task-set-templates`](../../backend/app/api/routes/tareas/task_set_templates.py) | Crea un conjunto sin miembros en la estancia del actor y registra auditoría. Recibe nombre (1–150 caracteres, sin espacios extremos), tipo obligatorio (general o especifico) y descripción opcional/null. Devuelve 201 con id, nombre, descripción y tipo. Los miembros se gestionan mediante PUT /task-set-templates/{id}/miembros. | R · A con `task_set_template.crear`, exclusivamente en su estancia. | Implementado |
 | [`PATCH /task-set-templates/{id}`](../../backend/app/api/routes/tareas/task_set_templates.py) | Edita nombre, descripción y/o tipo; exige al menos un campo. Nombre de 1–150 caracteres sin espacios extremos; tipo general o especifico; solo descripción admite null. Devuelve 200 o 404 si no existe o es ajeno. Audita cambios efectivos, sin modificar miembros ni conjuntos diarios existentes. | R · A con `task_set_template.editar`, exclusivamente en su estancia. | Implementado |
 | `PUT /task-set-templates/{id}/miembros` | Guarda los miembros del conjunto y su orden. | R · A con `task_set_template.editar`. | Pendiente |
-| `DELETE /task-set-templates/{id}` | Elimina el conjunto reutilizable. | R · A con `task_set_template.eliminar`. | Pendiente |
+| [`DELETE /task-set-templates/{id}`](../../backend/app/api/routes/tareas/task_set_templates.py) | Elimina el conjunto y sus asociaciones de miembros, conservando las plantillas individuales. Devuelve 204; 404 si no existe o es ajeno; 409 si tiene asistencias o conjuntos diarios asociados, sin aplicar cambios. Audita el conjunto y sus miembros anteriores. | R · A con `task_set_template.eliminar`, exclusivamente en su estancia. | Implementado |
 | `GET /daily-task-sets` · `GET /daily-task-sets/{id}` | Consulta conjuntos diarios y sus tareas. | E para hoy en su estancia · R para el historial de su estancia · A con `daily_task_set.ver` según P18 · P global según P25. | Pendiente |
 | `POST /daily-task-sets` | Crea manualmente el conjunto de una fecha. | R · A con `daily_task_set.crear`. | Pendiente |
 | `PATCH /daily-task-sets/{id}` | Edita el conjunto diario dentro de las condiciones permitidas. | R · A con `daily_task_set.editar`. | Pendiente |

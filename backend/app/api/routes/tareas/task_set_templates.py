@@ -2,9 +2,10 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
-from sqlalchemy import select
+from sqlalchemy import select, delete
+from sqlalchemy.exc import IntegrityError
 
 from app.api.routes.acceso.usuarios import actor_para_escritura
 from app.models.auditoria import Auditoria, OperacionAuditoria
@@ -192,3 +193,67 @@ def editar_task_set_template(
         ))
     db.commit()
     return respuesta
+
+
+@router.delete("/{id}", status_code=204)
+def eliminar_task_set_template(id: int, usuario: UsuarioActual, db: Db) -> Response:
+    actor = actor_para_escritura(db, usuario.id)
+    autorizar_plantillas(db, actor, "task_set_template.eliminar")
+    conjunto = db.scalar(
+        select(TaskSetTemplate)
+        .where(
+            TaskSetTemplate.id == id,
+            TaskSetTemplate.estancia_id == actor.estancia_id,
+        )
+        .with_for_update()
+    )
+    if conjunto is None:
+        raise HTTPException(404, "Conjunto de plantillas no encontrado")
+
+    miembros = db.execute(
+        select(
+            TaskSetTemplateTaskTemplate.task_template_id,
+            TaskSetTemplateTaskTemplate.orden,
+        )
+        .where(TaskSetTemplateTaskTemplate.task_set_template_id == id)
+        .order_by(
+            TaskSetTemplateTaskTemplate.orden,
+            TaskSetTemplateTaskTemplate.task_template_id,
+        )
+    ).mappings().all()
+    anteriores = {
+        **TaskSetTemplateLectura.model_validate(conjunto).model_dump(mode="json"),
+        "estancia_id": actor.estancia_id,
+        "miembros": [dict(miembro) for miembro in miembros],
+    }
+    try:
+        # Solo se eliminan asociaciones; las plantillas individuales se conservan.
+        db.execute(
+            delete(TaskSetTemplateTaskTemplate)
+            .where(TaskSetTemplateTaskTemplate.task_set_template_id == id)
+        )
+        db.delete(conjunto)
+        # Las referencias desde asistencias y conjuntos diarios impiden el borrado.
+        db.flush()
+        db.add(Auditoria(
+            actor_usuario_id=actor.id,
+            actor_identificador=actor.correo,
+            operacion=OperacionAuditoria.delete,
+            tabla=TaskSetTemplate.__tablename__,
+            clave_registro={"id": id},
+            ocurrido_en=datetime.now(UTC).replace(tzinfo=None),
+            valores_anteriores=anteriores,
+            valores_nuevos=None,
+            request_id=str(uuid4()),
+        ))
+        db.commit()
+    except IntegrityError as exc:
+        # Restaura también los miembros si el conjunto sigue en uso.
+        db.rollback()
+        codigo = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+        if codigo == "23503":
+            raise HTTPException(
+                409, "El conjunto tiene asistencias o conjuntos diarios asociados"
+            ) from exc
+        raise
+    return Response(status_code=204)
