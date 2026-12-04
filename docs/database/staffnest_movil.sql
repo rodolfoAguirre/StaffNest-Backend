@@ -78,9 +78,13 @@ CREATE TABLE marca_provisional (
     tipo TEXT NOT NULL CHECK (tipo IN ('entrada', 'salida')),
     -- Instante UTC en ISO 8601 con milisegundos, p. ej. 2026-11-25T08:30:00.000Z.
     ocurrido_en TEXT NOT NULL,
+    -- Posición del dispositivo al validar el GPS. La captura manual deja ambas en NULL.
+    latitud REAL CHECK (latitud BETWEEN -90 AND 90),
+    longitud REAL CHECK (longitud BETWEEN -180 AND 180),
     -- pendiente: por enviar o reintentar; sincronizado: aceptado; rechazado: rechazo definitivo.
     estado_sync TEXT NOT NULL DEFAULT 'pendiente'
-        CHECK (estado_sync IN ('pendiente', 'sincronizado', 'rechazado'))
+        CHECK (estado_sync IN ('pendiente', 'sincronizado', 'rechazado')),
+    CHECK ((latitud IS NULL) = (longitud IS NULL))
 );
 
 CREATE TABLE bitacora (

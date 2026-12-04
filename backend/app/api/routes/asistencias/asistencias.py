@@ -100,8 +100,11 @@ class Reprogramacion(MotivoCambio):
         return self
 
 
-class CorreccionMarcas(MotivoCambio):
-    operacion: Literal["corregir_marcas"]
+class CorreccionMarcas(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operacion: Literal["registrar_marcas", "corregir_marcas"]
+    motivo: Motivo | None = None
     entrada: AwareDatetime | None = None
     salida: AwareDatetime | None = None
 
@@ -338,11 +341,14 @@ def programar(db: Db, usuario: Usuario, datos: AsistenciaAlta) -> AsistenciaLect
 
 
 def asistencia_para_cambio(
-    db: Db, usuario: Usuario, asistencia_id: int
+    db: Db, usuario: Usuario, asistencia_id: int, *, editar_marcas: bool = False
 ) -> tuple[Usuario, Usuario, Asistencia]:
     actor = actor_para_escritura(db, usuario.id)
-    if actor.rol != Rol.responsable:
-        raise HTTPException(403, "Se requiere el rol de responsable")
+    if actor.rol != Rol.responsable and not (
+        editar_marcas and actor.rol == Rol.asistente
+        and tiene_permiso(db, actor, "asistencia.registrar")
+    ):
+        raise HTTPException(403, "Sin permiso para modificar la asistencia")
 
     alcance = select(Asistencia).where(
         Asistencia.id == asistencia_id,
@@ -363,6 +369,11 @@ def asistencia_para_cambio(
         alcance.with_for_update().execution_options(populate_existing=True)
     )
     if empleado is None or asistencia is None:
+        raise HTTPException(404, "Asistencia no encontrada")
+
+    if actor.rol == Rol.asistente and (
+        empleado.rol != Rol.empleado or empleado.estancia_id != actor.estancia_id
+    ):
         raise HTTPException(404, "Asistencia no encontrada")
 
     return actor, empleado, asistencia
@@ -431,16 +442,7 @@ def reprogramar_asistencia(
     asistencia.tolerancia_fin = turno.tolerancia_fin
 
 
-def corregir_marcas(
-    asistencia: Asistencia, datos: CorreccionMarcas, ahora: datetime
-) -> None:
-    hoy = ahora.replace(tzinfo=UTC).astimezone(ZONA).date()
-    fecha_turno = (
-        asistencia.inicio_programado.replace(tzinfo=UTC).astimezone(ZONA).date()
-    )
-    if fecha_turno not in (hoy, hoy - timedelta(days=1)):
-        raise HTTPException(409, "Solo se permiten correcciones de hoy o ayer")
-
+def corregir_marcas(asistencia: Asistencia, datos: CorreccionMarcas) -> None:
     # Omitir una marca conserva su valor. Mandar null la borra.
     marcas = {"entrada": asistencia.entrada, "salida": asistencia.salida}
     for campo in datos.model_fields_set.intersection(marcas):
@@ -451,8 +453,6 @@ def corregir_marcas(
 
     entrada = marcas["entrada"]
     salida = marcas["salida"]
-    if any(marca is not None and marca > ahora for marca in marcas.values()):
-        raise HTTPException(422, "La marca no puede estar en el futuro")
     if salida is not None and (entrada is None or salida < entrada):
         raise HTTPException(422, "La salida requiere una entrada anterior o igual")
 
@@ -532,19 +532,20 @@ def editar_asistencia(
     usuario: UsuarioActual,
     db: Db,
 ) -> AsistenciaLectura:
-    actor, empleado, asistencia = asistencia_para_cambio(db, usuario, asistencia_id)
+    actor, empleado, asistencia = asistencia_para_cambio(
+        db, usuario, asistencia_id, editar_marcas=isinstance(datos, CorreccionMarcas)
+    )
     ahora = datetime.now(UTC).replace(tzinfo=None)
     anteriores = datos_auditoria_asistencia(asistencia)
 
     if isinstance(datos, CorreccionMarcas):
-        corregir_marcas(asistencia, datos, ahora)
+        corregir_marcas(asistencia, datos)
     else:
         reprogramar_asistencia(db, actor, empleado, asistencia, datos, ahora)
 
     if datos_auditoria_asistencia(asistencia) != anteriores:
-        asistencia.observaciones = "\n".join(
-            filter(None, [asistencia.observaciones, datos.motivo])
-        )
+        if datos.motivo:
+            asistencia.observaciones = "\n".join(filter(None, [asistencia.observaciones, datos.motivo]))
         auditar(
             db, actor, str(uuid4()), OperacionAuditoria.update,
             Asistencia.__tablename__, asistencia.id,

@@ -792,12 +792,12 @@ def test_modificar_asistencia_futura(api, sesion_dummy):
             - datetime.fromisoformat(primera["inicio_programado"])
         ) == timedelta(days=2)
 
-        # Una asistencia futura admite reprogramación, pero no corrección de marcas.
+        # Una marca administrativa se puede borrar incluso fuera de la ventana del turno.
         esperar(api.patch(ruta, headers=norte, json={
             "operacion": "corregir_marcas",
             "entrada": None,
             "motivo": "Prueba de ventana",
-        }), 409)
+        }), 200)
 
         motivo = {"motivo": "Cancelación de cobertura"}
         esperar(api.request("DELETE", ruta, headers=sur, json=motivo), 404)
@@ -924,6 +924,20 @@ def test_codigo_asistencia_acceso(api, sesion_dummy):
         assert otra == datos
 
 
+def test_snapshot_empleado_y_presidencia(api, sesion_dummy):
+    ruta = "/api/v1/movil/snapshot"
+    esperar(api.get(ruta), 401)
+    for cuenta in ("empleado.norte", "presidente"):
+        headers = sesion_dummy(cuenta)
+        descarga = esperar(api.get(ruta, headers=headers), 200).json()
+        actor_id = descarga["contexto_local"]["usuario_id"]
+        assert [persona["id"] for persona in descarga["usuario"]] == [actor_id]
+        assert all(turno["usuario_id"] == actor_id for turno in descarga["asistencia"])
+        assert descarga["bitacora"] == []
+        if cuenta == "presidente":
+            assert descarga["asistencia"] == descarga["estancia"] == []
+
+
 def test_entrada_salida_asistencia(api, sesion_dummy):
     from zoneinfo import ZoneInfo
 
@@ -989,6 +1003,18 @@ def test_entrada_salida_asistencia(api, sesion_dummy):
         repetida = esperar(api.post(f"{ruta}/salida", headers=empleado,
                                     json=cuerpo_marca()), 200).json()
         assert repetida["salida"] == salida["salida"]
+
+        # Si ya llegó una corrección administrativa, el reintento offline de E la conserva.
+        hora_empleado = datetime.fromisoformat(entrada["entrada"])
+        hora_responsable = (hora_empleado - timedelta(minutes=1)).isoformat()
+        corregida = esperar(api.patch(ruta, headers=norte, json={
+            "operacion": "registrar_marcas", "entrada": hora_responsable,
+        }), 200).json()
+        repetida = esperar(api.post(f"{ruta}/entrada", headers=empleado, json={
+            "ocurrido_en": entrada["entrada"], "latitud": 25.7, "longitud": -100.3,
+        }), 200).json()
+        assert datetime.fromisoformat(corregida["entrada"]) == datetime.fromisoformat(hora_responsable)
+        assert repetida["entrada"] == corregida["entrada"]
     finally:
         # Una entrada abierta impide la baja. Si falló después del check-in,
         # conserva el error original y deja identificada la cuenta de prueba.
@@ -1356,6 +1382,9 @@ def test_bitacoras_ciclo_y_permisos(api, sesion_dummy):
         assert creada["creado_por_id"] == usuario["id"]
         assert creada["estancia_id"] == usuario["estancia_id"]
         assert creada["titulo"] == f"Bitácora del {inicio:%d/%m/%Y}"
+
+        repetida = esperar(api.post(BITACORAS, headers=asistente, json=cuerpo), 200).json()
+        assert repetida == creada
 
         # Otro UUID comprueba la unicidad por asistencia.
         esperar(api.post(BITACORAS, headers=asistente, json={

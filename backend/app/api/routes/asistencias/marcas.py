@@ -11,7 +11,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app.api.routes.acceso.usuarios import actor_para_escritura
@@ -60,15 +60,24 @@ router = APIRouter(
 )
 
 
-class DatosMarca(BaseModel):
+class Coordenadas(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
-    codigo: Annotated[
-        str,
-        Field(strict=True, min_length=5, max_length=5, pattern=r"^[0-9]{5}$"),
-    ]
     latitud: Annotated[float, Field(ge=-90, le=90)]
     longitud: Annotated[float, Field(ge=-180, le=180)]
+
+
+class MarcaEnLinea(Coordenadas):
+    codigo: Annotated[
+        str, Field(strict=True, min_length=5, max_length=5, pattern=r"^[0-9]{5}$")
+    ]
+
+
+class MarcaSinConexion(Coordenadas):
+    ocurrido_en: AwareDatetime
+
+
+DatosMarca = MarcaEnLinea | MarcaSinConexion
 
 
 class CodigoVigente(BaseModel):
@@ -196,14 +205,26 @@ def registrar_marca(
         raise HTTPException(404, "Estancia no encontrada")
 
     ahora = datetime.now(UTC)
-    marca = ahora.replace(tzinfo=None)  # El modelo guarda UTC sin tzinfo.
+    instante = datos.ocurrido_en.astimezone(UTC) if isinstance(datos, MarcaSinConexion) else ahora
+    if instante > ahora:
+        raise HTTPException(422, "La marca no puede estar en el futuro")
+    marca = instante.replace(tzinfo=None)
 
     if tipo == "entrada":
         abre = asistencia.inicio_programado - timedelta(minutes=30)
         if not abre <= marca <= asistencia.fin_programado:
             raise HTTPException(409, "Fuera de la ventana de entrada")
 
-        fecha_local = ahora.astimezone(ZONA).date()
+    else:
+        if asistencia.entrada is None:
+            raise HTTPException(409, "Primero registra la entrada")
+
+        cierra = asistencia.fin_programado + timedelta(hours=2)
+        if not asistencia.entrada <= marca <= cierra:
+            raise HTTPException(409, "Fuera de la ventana de salida")
+
+    if tipo == "entrada" or isinstance(datos, MarcaSinConexion):
+        fecha_local = instante.astimezone(ZONA).date()
         ausencia = db.scalar(
             select(Ausencia.id)
             .where(
@@ -216,22 +237,16 @@ def registrar_marca(
         if ausencia is not None:
             raise HTTPException(409, "El empleado tiene una ausencia autorizada")
 
-    else:
-        if asistencia.entrada is None:
-            raise HTTPException(409, "Primero registra la entrada")
-
-        cierra = asistencia.fin_programado + timedelta(hours=2)
-        if not asistencia.entrada <= marca <= cierra:
-            raise HTTPException(409, "Fuera de la ventana de salida")
-
-    esperado = codigo_vigente(estancia.id, ahora).codigo
     distancia = distancia_metros(
         datos.latitud,
         datos.longitud,
         estancia.latitud,
         estancia.longitud,
     )
-    valido = hmac.compare_digest(datos.codigo, esperado) and distancia <= RADIO_METROS
+    valido = distancia <= RADIO_METROS
+    if isinstance(datos, MarcaEnLinea):
+        esperado = codigo_vigente(estancia.id, ahora).codigo
+        valido = hmac.compare_digest(datos.codigo, esperado) and valido
     ip = request.client.host if request.client else "desconocida"
     verificar_codigo_y_ubicacion(actor.id, ip, valido)
 
