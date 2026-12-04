@@ -16,6 +16,7 @@ venv/
 .env.*
 !.env.example
 infrastructure/cloudflared/credentials.json
+infrastructure/cloudflared/token
 
 # Local files
 *.log

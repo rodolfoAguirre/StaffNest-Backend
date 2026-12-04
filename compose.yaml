@@ -43,26 +43,29 @@ services:
   cloudflared:
     image: cloudflare/cloudflared:2026.11.2
     user: "${CLOUDFLARED_UID:-65532}"
-    command: ["tunnel", "--no-autoupdate", "--config", "/etc/cloudflared/config.yml", "run"]
+    command:
+      - tunnel
+      - --no-autoupdate
+      - --protocol
+      - http2
+      - run
+      - --token-file
+      - /etc/cloudflared/token
     volumes:
       - type: bind
-        source: ./infrastructure/cloudflared/config.yml
-        target: /etc/cloudflared/config.yml
+        source: ${CLOUDFLARED_TOKEN_FILE:-./infrastructure/cloudflared/token}
+        target: /etc/cloudflared/token
         read_only: true
         bind:
           create_host_path: false
           selinux: Z
-      - type: bind
-        source: ${CLOUDFLARED_CREDENTIALS_FILE:-./infrastructure/cloudflared/credentials.json}
-        target: /etc/cloudflared/credentials.json
-        read_only: true
-        bind:
-          create_host_path: false
-          selinux: Z
+
     depends_on:
       api:
         condition: service_healthy
+
     restart: unless-stopped
+
     security_opt:
       - no-new-privileges:true
 
@@ -100,6 +103,26 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    environment:
+      PGADMIN_DEFAULT_EMAIL: "${PGADMIN_EMAIL}"
+      PGADMIN_DEFAULT_PASSWORD: "${PGADMIN_PASSWORD}"
+
+    ports:
+      - "127.0.0.1:5050:8080"
+
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+
+    depends_on:
+      db:
+        condition: service_healthy
+    
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
 volumes:
   postgres_data:
     name: ${POSTGRES_VOLUME_NAME:-${COMPOSE_PROJECT_NAME}_postgres_data}
@@ -107,3 +130,5 @@ volumes:
     name: ${PROMETHEUS_VOLUME_NAME:-${COMPOSE_PROJECT_NAME}_prometheus_data}
   grafana_data:
     name: ${GRAFANA_VOLUME_NAME:-${COMPOSE_PROJECT_NAME}_grafana_data}
+  pgadmin_data:
+

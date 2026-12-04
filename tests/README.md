@@ -45,3 +45,50 @@ Configura `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` y `PO
 Para otro nombre de contenedor: `python initial_test_seed.py --container nombre`.
 
 El script requiere el esquema actualizado mediante `alembic upgrade head`; no ejecuta migraciones.
+
+## Demostración completa
+
+`demo_seed.py` usa los modelos y la conexión del contenedor en ejecución. Primero
+puedes inspeccionar los conteos exactos de todas las tablas de los esquemas de
+usuario y los turnos/usuarios por estancia:
+
+```bash
+python tests/demo_seed.py --inspect
+python tests/demo_seed.py --dry-run
+python tests/demo_seed.py
+```
+
+Ejecuta estos comandos desde la raíz del repositorio. Se necesita acceso al socket
+Docker. `--dry-run` revierte las filas insertadas; los valores de las secuencias de
+PostgreSQL pueden avanzar incluso con rollback. La carga real confirma todas las
+filas en una sola transacción. No ejecuta migraciones ni elimina datos.
+
+Reutiliza las estancias activas existentes y completa hasta tres. Si hay cuatro,
+prepara las cuatro; si hay más, se detiene para delimitar el alcance. Por estancia
+incluye dos turnos demo (07–14 y 14–21), dos salas, un responsable, un asistente con
+permisos, dos empleados, tres plantillas de tarea y conjuntos general/específico.
+Añade tareas diarias y asistencias con tareas para anteayer, ayer, hoy y mañana,
+con ejemplos de puntualidad, retraso, inasistencia y bitácoras de turnos terminados.
+También incluye solicitudes pendientes/aprobadas/rechazadas, una ausencia futura
+aprobada y dos incidentes (abierto/resuelto).
+
+Las cuentas nuevas usan la contraseña solicitada y hashes Argon2 individuales:
+
+- `demo.presidente@staffnest.test`
+- `demo.responsable.<estancia_id>@staffnest.test`
+- `demo.asistente.<estancia_id>@staffnest.test`
+- `demo.empleado.<estancia_id>.1@staffnest.test`
+- `demo.empleado.<estancia_id>.2@staffnest.test`
+
+Conserva usuarios existentes y sus contraseñas. Repetir la carga el mismo día no
+duplica los datos demo; en fechas posteriores añade los días que faltan. No cambia
+estados ya existentes ni reinicia tareas completadas. Los conjuntos diarios
+creados por el usuario se conservan sin agregarles tareas demo. Las solicitudes e
+incidentes demo conservan sus fechas originales al repetir la carga.
+
+El resultado JSON muestra conteos antes/después, filas añadidas, tablas vacías,
+estancias y cuentas. `auditoria` registra las inserciones reales del script como
+`staffnest-demo-seed`, sin contraseñas. `sesion` se deja al inicio de sesión real;
+no se fabrican sesiones ni se altera `alembic_version`. Las direcciones y
+coordenadas nuevas son ficticias; la validación geográfica de asistencia requiere
+una ubicación compatible con la estancia.
