@@ -47,7 +47,7 @@ jobs:
   deploy-vm:
     needs: backend-checks
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, staffnest-deploy]
     timeout-minutes: 20
 
     concurrency:
