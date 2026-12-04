@@ -82,14 +82,17 @@ jobs:
         if: steps.head.outputs.deploy == 'true'
         shell: bash
         env:
-          STAFFNEST_ENV_FILE: ${{ vars.STAFFNEST_ENV_FILE }}
+          STAFFNEST_ENV_FILE: ${{ vars.STAFFNEST_ENV_FILE || '/home/farid/Projects/StaffNest-Backend/.env' }}
+          STAFFNEST_CLOUDFLARED_TOKEN_FILE: ${{ vars.STAFFNEST_CLOUDFLARED_TOKEN_FILE }}
         run: |
           set -euo pipefail
 
           if [[ "$STAFFNEST_ENV_FILE" != /* || ! -r "$STAFFNEST_ENV_FILE" ]]; then
-            echo "::error::Configura la variable de Actions STAFFNEST_ENV_FILE con la ruta absoluta de un .env legible en este runner."
+            echo "::error::El archivo .env de despliegue debe existir en STAFFNEST_ENV_FILE y ser legible en este runner."
             exit 1
           fi
+
+          export CLOUDFLARED_TOKEN_FILE="${STAFFNEST_CLOUDFLARED_TOKEN_FILE:-${STAFFNEST_ENV_FILE%/*}/infrastructure/cloudflared/token}"
 
           compose=(docker compose
             --project-name staffnest-backend
