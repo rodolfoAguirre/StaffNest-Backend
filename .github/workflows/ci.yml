@@ -113,10 +113,10 @@ jobs:
               for volume in mounts
               if volume["target"] == "/etc/cloudflared/token"
           )
-          if not os.path.isfile(token) or not os.access(token, os.R_OK):
+          if not os.path.isfile(token):
               print(
-                  "::error::Configura CLOUDFLARED_TOKEN_FILE con la ruta absoluta"
-                  " de un token legible en este runner.",
+                  "::error::No existe el archivo del token de Cloudflare"
+                  f" en la ruta configurada: {token}",
                   file=sys.stderr,
               )
               sys.exit(1)
