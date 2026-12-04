@@ -81,9 +81,45 @@ jobs:
       - name: Actualizar los servicios de StaffNest
         if: steps.head.outputs.deploy == 'true'
         shell: bash
+        env:
+          STAFFNEST_ENV_FILE: ${{ vars.STAFFNEST_ENV_FILE || '/home/farid/Projects/StaffNest-Backend/.env' }}
+          STAFFNEST_CLOUDFLARED_TOKEN_FILE: ${{ vars.STAFFNEST_CLOUDFLARED_TOKEN_FILE }}
         run: |
           set -euo pipefail
-          docker compose --project-name staffnest-backend \
-            --env-file "$HOME/StaffNest-Backend/.env" \
-            --file "$GITHUB_WORKSPACE/compose.yaml" \
-            up -d --build --wait --wait-timeout 180
+
+          if [[ "$STAFFNEST_ENV_FILE" != /* || ! -r "$STAFFNEST_ENV_FILE" ]]; then
+            echo "::error::El archivo .env de despliegue debe existir en STAFFNEST_ENV_FILE y ser legible en este runner."
+            exit 1
+          fi
+
+          export CLOUDFLARED_TOKEN_FILE="${STAFFNEST_CLOUDFLARED_TOKEN_FILE:-${STAFFNEST_ENV_FILE%/*}/infrastructure/cloudflared/token}"
+
+          compose=(docker compose
+            --project-name staffnest-backend
+            --env-file "$STAFFNEST_ENV_FILE"
+            --file "$GITHUB_WORKSPACE/compose.yaml")
+
+          # Comprobar el archivo privado y los montajes antes de modificar los servicios.
+          "${compose[@]}" config --quiet
+          "${compose[@]}" config --format json | python3 -c '
+          import json
+          import os
+          import sys
+
+          config = json.load(sys.stdin)
+          mounts = config["services"]["cloudflared"]["volumes"]
+          token = next(
+              volume["source"]
+              for volume in mounts
+              if volume["target"] == "/etc/cloudflared/token"
+          )
+          if not os.path.isfile(token) or not os.access(token, os.R_OK):
+              print(
+                  "::error::Configura CLOUDFLARED_TOKEN_FILE con la ruta absoluta"
+                  " de un token legible en este runner.",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          '
+
+          "${compose[@]}" up -d --build --wait --wait-timeout 180
