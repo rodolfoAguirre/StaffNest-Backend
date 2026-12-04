@@ -2,8 +2,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -40,6 +41,7 @@ class BitacoraAlta(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: UUID | None = None
+    creado_en: AwareDatetime | None = None
     asistencia_id: Annotated[int, Field(gt=0)]
     titulo: Titulo | None = None
     contenido: Contenido
@@ -157,7 +159,9 @@ def obtener_bitacora(bitacora_id: UUID, usuario: UsuarioActual, db: Db):
 
 
 @router.post("", status_code=201)
-def crear_bitacora(datos: BitacoraAlta, usuario: UsuarioActual, db: Db) -> BitacoraLectura:
+def crear_bitacora(
+    datos: BitacoraAlta, usuario: UsuarioActual, db: Db, response: Response
+) -> BitacoraLectura:
     actor = actor_para_escritura(db, usuario.id)
     autorizar_escritura(db, actor, PERMISO_CREAR)
 
@@ -175,13 +179,27 @@ def crear_bitacora(datos: BitacoraAlta, usuario: UsuarioActual, db: Db) -> Bitac
 
     # Las fechas de asistencia y bitácora se guardan en UTC sin zona.
     ahora = datetime.now(UTC).replace(tzinfo=None)
-    if not asistencia.inicio_programado <= ahora <= (
-        asistencia.fin_programado + VENTANA_BITACORA
-    ):
-        raise HTTPException(409, "Fuera de la ventana para crear la bitácora")
-
+    creado_en = (
+        datos.creado_en.astimezone(UTC).replace(tzinfo=None) if datos.creado_en else ahora
+    )
     fecha_turno = asistencia.inicio_programado.replace(tzinfo=UTC).astimezone(ZONA).date()
     titulo = datos.titulo or f"Bitácora del {fecha_turno:%d/%m/%Y}"
+
+    existente = db.scalar(select(Bitacora).where(Bitacora.asistencia_id == asistencia.id))
+    if existente is not None:
+        if (
+            existente.id == datos.id and existente.creado_por_id == actor.id
+            and existente.titulo == titulo and existente.contenido == datos.contenido
+            and (datos.creado_en is None or existente.creado_en == creado_en)
+        ):
+            response.status_code = 200
+            return BitacoraLectura.model_validate(existente)
+        raise HTTPException(409, "Ya existe una bitácora distinta para esa asistencia")
+
+    if creado_en > ahora or not (
+        asistencia.inicio_programado <= creado_en <= asistencia.fin_programado + VENTANA_BITACORA
+    ):
+        raise HTTPException(409, "Fuera de la ventana para crear la bitácora")
 
     consulta = (
         insert(Bitacora)
@@ -192,7 +210,7 @@ def crear_bitacora(datos: BitacoraAlta, usuario: UsuarioActual, db: Db) -> Bitac
             asistencia_id=asistencia.id,
             titulo=titulo,
             contenido=datos.contenido,
-            creado_en=ahora,
+            creado_en=creado_en,
         )
         .on_conflict_do_nothing()
         .returning(Bitacora)

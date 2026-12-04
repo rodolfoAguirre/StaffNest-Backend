@@ -77,8 +77,13 @@ Table marca_provisional {
   registrado_por_id integer [not null, ref: > usuario.id]
   tipo text [not null, check: `tipo IN ('entrada','salida')`]
   ocurrido_en text [not null, note: 'UTC ISO 8601 con milisegundos: 2026-11-25T08:30:00.000Z']
+  latitud real [check: `latitud BETWEEN -90 AND 90`]
+  longitud real [check: `longitud BETWEEN -180 AND 180`]
   estado_sync text [not null, default: 'pendiente', check: `estado_sync IN ('pendiente','sincronizado','rechazado')`, note: 'pendiente = enviar o reintentar; sincronizado = aceptado; rechazado = rechazo definitivo']
-  Note: 'El empleado se obtiene de asistencia.usuario_id. En el registro personal se valida el GPS antes de guardar la marca. No se persisten coordenadas del dispositivo ni códigos. Para la misma asistencia y tipo, la marca de responsable o asistente autorizado prevalece sobre la del empleado, incluso si se sincroniza después.'
+  checks {
+    `(latitud IS NULL) = (longitud IS NULL)`
+  }
+  Note: 'El empleado se obtiene de asistencia.usuario_id. En el registro personal se valida el GPS antes de guardar la marca. Se guardan ambas coordenadas del dispositivo al validar el GPS. La captura manual deja ambas en NULL. Para la misma asistencia y tipo, la marca de responsable o asistente autorizado prevalece sobre la del empleado, incluso si se sincroniza después.'
 }
 
 Table bitacora {

@@ -822,11 +822,13 @@ Las fuentes del contrato son el [registro de routers](../../backend/app/api/rout
 }
 ```
 
-Puede enviarse `entrada`, `salida` o ambas. Al menos una es obligatoria; las marcas no admiten `null`, deben incluir zona horaria y no pueden estar en el futuro. La salida requiere una entrada anterior o igual. Se guardan en UTC y se actualiza el estatus de entrada. No se exige motivo, código ni GPS para esta captura administrativa.
+Enviar al menos una de las dos marcas con fecha y zona horaria. Omitir un campo conserva su valor y enviar `null` lo borra. R y A con `asistencia.registrar` pueden sobrescribir o borrar marcas. La salida requiere una entrada anterior o igual. Se admite también `corregir_marcas`; el motivo es opcional. Reprogramar o eliminar la asistencia sigue siendo exclusivo de R.
 
-Una marca ya existente puede reenviarse con el mismo valor; cambiarla devuelve `409`. La solicitud completa se valida antes de aplicar las marcas y los cambios se auditan. Las operaciones `reprogramar` y `corregir_marcas`, así como eliminar la asistencia, siguen siendo exclusivas de R. `corregir_marcas` conserva su motivo obligatorio y su ventana de hoy/ayer.
+### Sincronización móvil
 
-Los permisos `asistencia.ver` y `asistencia.registrar` son independientes y se incorporan al catálogo mediante migración, sin concesiones automáticas. Esta implementación cubre consulta y captura manual; la sincronización offline, su contrato de autor y la prioridad entre marcas siguen pendientes.
+- **Entrada y salida de E**. Los dos POST aceptan `{"codigo":"12345","latitud":25.7,"longitud":-100.3}` en línea o `{"ocurrido_en":"2026-11-26T14:00:00.000Z","latitud":25.7,"longitud":-100.3}` sin conexión. En el segundo caso se valida la proximidad (200 m), el horario y la ausencia en la fecha local original. Una marca existente se devuelve con `200`; la app adopta la hora confirmada.
+- **Bitácora**. Enviar `id` (UUID local), `asistencia_id`, `titulo`, `contenido` y `creado_en` con zona. Se acepta la hora original entre el inicio del turno y una hora después del fin. Respuestas: `201` al crear, `200` al repetir la misma bitácora y `409` ante conflicto. Para el alta en línea se puede omitir la hora.
+- **Snapshot**. `GET /api/v1/movil/snapshot` usa el JWT y devuelve `contexto_local` como objeto y listas de `permiso_local`, `estancia`, `sala`, `usuario`, `asistencia` y `bitacora`. Los turnos se seleccionan por solapamiento con los 30 días anteriores, el día actual y los 7 siguientes, incluyendo cualquier asistencia que siga abierta. P recibe únicamente el contexto y su usuario. E recibe su estancia y sus turnos. R y A reciben los datos de su estancia según sus permisos efectivos. La cola de marcas provisionales pertenece al dispositivo. [Frecuencia y aplicación en SQLite](../movil/funcionalidades-sin-conexion.md)
 
 ## Consulta de ausencias
 

@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from app.api.routes.movil import router as movil_router
 from app.api.routes.health import router as health_router
 from app.api.routes.acceso.sesiones import router as sesiones_router
 from app.api.routes.acceso.usuarios import router as usuarios_router
@@ -32,6 +33,8 @@ from app.api.routes.tareas.asistencia_tasks import router as asistencia_tasks_ro
 from app.api.routes.tareas.tasks import router as tasks_router
 
 api_router = APIRouter()
+
+api_router.include_router(movil_router)
 
 api_router.include_router(tasks_router)
 
